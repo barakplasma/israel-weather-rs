@@ -93,7 +93,13 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
 
+    let tick = RwSignal::new(0u32);
+    let _ = set_interval_with_handle(
+        move || tick.update(|t| *t = t.wrapping_add(1)),
+        std::time::Duration::from_secs(300),
+    );
     let forecast = LocalResource::new(move || {
+        tick.get();
         let p = place.get();
         async move {
             let p = p?;
@@ -102,6 +108,7 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
     let extras = LocalResource::new(move || {
+        tick.get();
         let p = place.get();
         async move {
             let p = p?;
