@@ -236,8 +236,10 @@ impl ObservationStore {
     }
 
     fn path(&self, kind: &str) -> PathBuf {
-        self.dir
-            .join(format!("israel-weather-rs-observations-{}-{kind}.json", self.key))
+        self.dir.join(format!(
+            "israel-weather-rs-observations-{}-{kind}.json",
+            self.key
+        ))
     }
 
     fn stations(&self) -> Option<HashMap<i32, Station>> {
@@ -334,7 +336,10 @@ mod tests {
     fn parses_realistic_shape_and_uses_envista_id_and_fixed_offset() {
         let rows = rows();
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1].observed_at.to_rfc3339(), "2026-11-29T15:40:00+00:00");
+        assert_eq!(
+            rows[1].observed_at.to_rfc3339(),
+            "2026-11-29T15:40:00+00:00"
+        );
         assert_eq!(rows[1].rain_mm_10min, Some(1.2));
         assert_eq!(rows[1].temperature_c, None);
         assert_eq!(rows[1].relative_humidity_pct, None);
