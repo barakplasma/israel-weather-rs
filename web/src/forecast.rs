@@ -286,13 +286,13 @@ fn Week(model: Model) -> impl IntoView {
             let is_today = d.date == today;
             let name = if is_today { "Today".to_string() } else { weekday(d.date)[..3].to_string() };
             let (left, right) = ((d.min - lo) / span * 100.0, (d.max - lo) / span * 100.0);
-            let title = format!("Rain: {:.0}% chance, {:.2} mm", d.chance, d.rain);
-            let mm = match d.rain {
-                r if r <= 0.0 => None,
-                r if r < 0.1 => Some("<0.1 mm".to_string()),
-                r => Some(format!("{r:.1} mm")),
-            };
-            let wet = d.chance > 0.0 || mm.is_some() || d.hours.iter().any(|h| h.rain_possible());
+            let amount = d.rain.map_or_else(
+                || "amount unavailable".to_string(),
+                |r| format!("{r:.2} mm"),
+            );
+            let title = format!("Rain: {:.0}% chance, {amount}", d.chance);
+            let mm = d.rain_amount_label();
+            let wet = d.wet();
             view! {
                 <details open=i == 0>
                     <summary>
