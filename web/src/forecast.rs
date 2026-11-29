@@ -261,7 +261,9 @@ fn Now(
     // The browser may have a cached response, so enforce freshness again before using it.
     let now = chrono::DateTime::from_timestamp_millis(js_sys::Date::now() as i64);
     let observation = observation.filter(|o| now.is_some_and(|t| o.is_fresh(t)));
-    let rain_observed = observation.as_ref().is_some_and(NearbyObservation::rain_observed);
+    let rain_observed = observation
+        .as_ref()
+        .is_some_and(NearbyObservation::rain_observed);
     let (code, ims) = if rain_observed {
         (63, None)
     } else {
