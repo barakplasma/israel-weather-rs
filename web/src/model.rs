@@ -97,9 +97,27 @@ pub struct Day {
     pub max: f64,
     pub code: u8,
     pub ims: Option<i32>,
-    pub rain: f64,
+    /// Forecast precipitation total in mm; None when the API has no value.
+    pub rain: Option<f64>,
     pub chance: f64,
     pub hours: Vec<Hour>,
+}
+
+impl Day {
+    pub fn wet(&self) -> bool {
+        self.chance > 0.0
+            || self.rain.is_some_and(|r| r > 0.0)
+            || self.hours.iter().any(|h| h.rain_possible())
+    }
+
+    /// Show the amount on every rain-possible day, including an explicit zero.
+    pub fn rain_amount_label(&self) -> Option<String> {
+        self.wet().then(|| match self.rain {
+            None => "– mm".into(),
+            Some(r) if r > 0.0 && r < 0.1 => "<0.1 mm".into(),
+            Some(r) => format!("{r:.1} mm"),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,7 +213,7 @@ impl Model {
                     max: *mx,
                     code: at(&code).unwrap_or(3.0) as u8,
                     ims: at(&ims).map(|c| c as i32),
-                    rain: at(&rain).unwrap_or(0.0),
+                    rain: at(&rain),
                     chance: at(&chance).unwrap_or(if at(&rain).unwrap_or(0.0) > 0.0 {
                         100.0
                     } else {
@@ -289,6 +307,24 @@ mod tests {
             (m.hours[0].ims, m.days[0].ims, m.days[1].ims),
             (Some(1560), Some(1560), None)
         );
+    }
+
+    #[test]
+    fn wet_days_display_zero_trace_and_missing_rain_amounts() {
+        let now = DateTime::parse_from_rfc3339("2026-10-28T19:10:00Z").unwrap();
+        let m = Model::new(&forecast(), now.timestamp_millis() as f64);
+        assert_eq!(m.days[0].rain_amount_label().as_deref(), Some("0.4 mm"));
+        assert_eq!(m.days[1].rain, Some(0.0));
+        assert_eq!(m.days[1].rain_amount_label(), None);
+
+        // A positive chance with a forecast of zero accumulation must not hide the amount.
+        let mut day = m.days[1].clone();
+        day.chance = 15.0;
+        assert_eq!(day.rain_amount_label().as_deref(), Some("0.0 mm"));
+        day.rain = Some(0.04);
+        assert_eq!(day.rain_amount_label().as_deref(), Some("<0.1 mm"));
+        day.rain = None;
+        assert_eq!(day.rain_amount_label().as_deref(), Some("– mm"));
     }
 
     #[test]
