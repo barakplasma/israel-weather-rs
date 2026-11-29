@@ -175,6 +175,8 @@ These routes preserve upstream field names, missing-value sentinels and JSON nes
 
 Existing Open-Meteo current/current_weather responses can best-effort enrich matching-hour fields from fresh IMS current analysis. A one-second wait budget, field validation and forecast fallback protect existing clients. Offline mode uses matching-hour cached analysis (even if its refresh TTL elapsed) without network requests; otherwise it retains the forecast. The existing `/api/ims` response also optionally includes `current_analysis` with the typed IMS-specific fields (such as PM10 and wave height); it is omitted on fallback. Hourly/daily and MET Norway forecasts remain unchanged.
 
+**Actual station observations:** `/api/ims` also includes an optional `observation` containing the nearest automatic station (within 8 km), its distance, UTC measurement time, and measured ten-minute rain, temperature, humidity and wind where present. The bulk IMS observation file is checked independently every five minutes; the station catalog is cached for a day. The IMS feed timestamps are fixed UTC+2 year-round and publication can lag about 30 minutes. Samples older than 45 minutes or in the future are excluded. Positive measured rain can change the web UI's current icon, labeled as nearby observed rain; zero/missing rain never clears a forecast. Hourly/daily forecasts and compatibility APIs remain forecast-based. The data is provided by [IMS](https://ims.gov.il/en/CurrentDataXML), subject to its terms of use; it has only initial quality control.
+
 Data sources, refreshed together on the schedule:
 
 | Source | What it gives | If it fails |

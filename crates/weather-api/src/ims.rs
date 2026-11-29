@@ -1,6 +1,6 @@
 //! `/api/ims`: the IMS-only data neither Open-Meteo nor MET Norway has a place for.
 
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::geocoding::Place;
@@ -30,6 +30,41 @@ pub struct CountryForecast {
     pub description: String,
 }
 
+/// Actual automatic station measurement, not a forecast for the selected town.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StationObservation {
+    pub station_id: i32,
+    pub station_name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    /// End of the measured ten-minute interval, expressed in UTC.
+    pub observed_at: DateTime<Utc>,
+    pub rain_mm_10min: Option<f64>,
+    pub temperature_c: Option<f64>,
+    pub relative_humidity_pct: Option<f64>,
+    pub wind_kmh: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NearbyObservation {
+    pub station: StationObservation,
+    pub distance_km: f64,
+}
+
+impl NearbyObservation {
+    /// Publication is delayed; this is evidence of recent rain, not proof of rain now.
+    pub fn rain_observed(&self) -> bool {
+        self.station.rain_mm_10min.is_some_and(|mm| mm > 0.0)
+    }
+
+    pub fn is_fresh(&self, now: DateTime<Utc>) -> bool {
+        let age = (now - self.station.observed_at).num_seconds();
+        (0..=45 * 60).contains(&age) && self.distance_km <= 8.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Extras {
@@ -43,6 +78,9 @@ pub struct Extras {
     /// Optional matching-hour IMS current analysis; omitted if unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_analysis: Option<crate::ims_website::CurrentAnalysis>,
+    /// Recent measured conditions at the nearest eligible station, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation: Option<NearbyObservation>,
 }
 
 /// IMS weather code -> WMO 4677 code, restricted to the subset Open-Meteo emits

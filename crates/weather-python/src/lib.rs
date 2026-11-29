@@ -115,6 +115,21 @@ impl Client {
         self.website(py, "now_analysis", Some(location_id))
     }
 
+    fn current_observation(
+        &self,
+        py: Python<'_>,
+        latitude: f64,
+        longitude: f64,
+    ) -> PyResult<Py<PyAny>> {
+        if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+            return Err(PyValueError::new_err("invalid coordinates"));
+        }
+        let value = py.detach(|| self.core.current_observation(latitude, longitude));
+        let value = serde_json::to_value(value)
+            .map_err(|e| WeatherUnavailableError::new_err(e.to_string()))?;
+        to_python(py, value)
+    }
+
     fn warnings(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.website(py, "warnings", None)
     }
