@@ -12,6 +12,10 @@ on:
         type: boolean
         required: false
         default: false
+      publish_version:
+        description: 'Exact PyPI version to publish from master (leave blank to build only)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -41,6 +45,21 @@ jobs:
           python -m pip install twine
           python -m twine check dist/*.whl
           python -c "from pathlib import Path; wheels=list(Path('dist').glob('*.whl')); assert len(wheels)==1 and '-cp310-abi3-' in wheels[0].name, wheels"
+      - name: Verify requested PyPI version
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_version != ''
+        shell: bash
+        env:
+          PUBLISH_VERSION: ${{ inputs.publish_version }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          wheel = next(Path("dist").glob("*.whl"))
+          version = wheel.name.split("-")[1]
+          if version != os.environ["PUBLISH_VERSION"]:
+              raise SystemExit(f"Wheel contains version {version}, expected {os.environ['PUBLISH_VERSION']}")
+          PY
       - name: Install and test wheel on Python 3.10
         shell: bash
         run: |
@@ -62,6 +81,7 @@ jobs:
         with:
           name: wheels-${{ matrix.runner }}-${{ matrix.target }}
           path: dist/*.whl
+          if-no-files-found: error
   release:
     if: github.event_name == 'release'
     needs: wheels
@@ -77,3 +97,21 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: dist/*.whl
+
+  publish-pypi:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_version != ''
+    needs: wheels
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/israel-weather-rs/
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
