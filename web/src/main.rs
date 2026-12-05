@@ -27,6 +27,18 @@ pub async fn get_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     res.json().await.map_err(|e| e.to_string())
 }
 
+/// POST a same-origin endpoint and parse its JSON reply.
+pub async fn post_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    let res = gloo_net::http::Request::post(url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.ok() {
+        return Err(format!("{} {}", res.status(), res.status_text()));
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
 #[component]
 fn App() -> impl IntoView {
     let path = window().location().pathname().unwrap_or_default();
