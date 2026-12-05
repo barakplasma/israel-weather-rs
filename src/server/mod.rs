@@ -560,7 +560,10 @@ pub async fn refresh(state: &AppState, opts: RefreshOptions) {
     let prev = state.snapshot();
     let prev_extras = prev.as_ref().map(|s| s.extras.clone()).unwrap_or_default();
     let now = state.now();
-    *state.last_attempt.write().unwrap_or_else(|e| e.into_inner()) = Some(now);
+    *state
+        .last_attempt
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(now);
     let started = std::time::Instant::now();
     let result = tokio::task::spawn_blocking(move || {
         let xml = crate::get_israeli_weather_forecast(opts.offline);
@@ -815,7 +818,10 @@ mod tests {
                 .await
                 .unwrap()
                 .to_bytes();
-            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap())
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            )
         };
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["refreshed"], false);

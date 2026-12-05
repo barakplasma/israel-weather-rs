@@ -11,9 +11,9 @@ use weather_api::openmeteo::Forecast;
 use weather_api::status::Freshness;
 
 use crate::charts::{DayGraph, Strip};
-use crate::{get_json, post_json};
 use crate::icons::{Icon, label};
 use crate::model::{Model, query, rain_summary, weekday};
+use crate::{get_json, post_json};
 
 const PLACE_KEY: &str = "place";
 const DEFAULT_PLACE: &str = "Tel Aviv Coast";
