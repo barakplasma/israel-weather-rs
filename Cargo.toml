@@ -31,7 +31,7 @@ unsafe_code = "forbid"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path"], optional = true }
-cached-path = "0.11.0"
+cached-path = { version = "0.11.0", default-features = false }
 chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 clap = { version = "4.6.7", features = ["derive", "env"] }
@@ -40,10 +40,9 @@ weather-api = { path = "crates/weather-api" }
 # Serving HTTP/1 by hand to send Title-Case header names, like api.met.no does.
 hyper = { version = "1.11.1", features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1.21", features = ["server", "server-graceful", "service", "http1", "tokio"], optional = true }
-# Must match the reqwest major cached-path uses (0.12), so gzip applies to its
-# downloads too. Its default-tls is native-tls (OpenSSL): rustls-platform-verifier
-# (0.13's default) panics on Android outside an app (no JVM context).
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "default-tls"] }
+# One reqwest for everything (cached-path, OTLP, Sentry). native-tls (OpenSSL) rather than
+# 0.13's default rustls-platform-verifier, which panics on Android outside an app.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "gzip", "native-tls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde-xml-rs = "0.8.2"
 serde_json = "1.0.151"
@@ -87,3 +86,8 @@ tower = { version = "0.5.3", features = ["util"] }
 [profile.release.package.weather-web]
 opt-level = "z"
 codegen-units = 1
+
+# cached-path 0.11 pins reqwest 0.12; the vendored copy differs only in its Cargo.toml (0.13).
+# Drop this once cached-path ships reqwest 0.13.
+[patch.crates-io]
+cached-path = { path = "vendor/cached-path" }
