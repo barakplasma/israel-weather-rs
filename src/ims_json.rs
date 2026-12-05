@@ -21,11 +21,7 @@ use tracing::{trace, warn};
 use crate::Error;
 
 const DEFAULT_BASE_URL: &str = "https://ims.gov.il/en";
-const USER_AGENT: &str = concat!(
-    "israel-weather-rs/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/barakplasma/israel-weather-rs)"
-);
+use crate::USER_AGENT;
 
 pub const FULL_FORECAST: &str = "ims_full_forecast_data";
 pub const WARNINGS: &str = "warnings";
