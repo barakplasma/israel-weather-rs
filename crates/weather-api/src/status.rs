@@ -21,8 +21,8 @@ pub struct Status {
 pub struct Freshness {
     /// When the XML forecast behind the served data was last downloaded.
     pub fetched_at: DateTime<Utc>,
-    /// False when the data was recent enough (the server's max age) to reuse.
-    pub refreshed: bool,
+    /// A refresh is running; call again shortly to pick up the new data.
+    pub refreshing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

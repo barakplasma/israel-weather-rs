@@ -140,7 +140,8 @@ pub struct AppState {
     max_age: chrono::Duration,
     refresh_opts: RefreshOptions,
     last_attempt: Arc<RwLock<Option<DateTime<Utc>>>>,
-    /// Serialises on-demand refreshes so a burst of page loads downloads once.
+    /// Held for the whole of [`refresh`]: only one refresh runs at a time, whether it came
+    /// from the cron schedule or a page load.
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -186,20 +187,31 @@ impl AppState {
         *self.next_refresh.write().unwrap_or_else(|e| e.into_inner()) = t;
     }
 
-    /// Refresh now unless the last attempt (scheduled or on demand) is within `max_age`.
-    /// Returns whether it refreshed. Attempts count even when they fail, so an upstream
-    /// outage is not hammered by every page load.
-    async fn refresh_if_stale(&self) -> bool {
+    /// Stale-while-revalidate: if the last attempt (scheduled or on demand) is older than
+    /// `max_age`, start a refresh in the background and return true. The caller keeps
+    /// serving the data already loaded. Attempts count even when they fail, so an upstream
+    /// outage is not hammered by page loads.
+    fn revalidate_if_stale(&self) -> bool {
         if self.max_age <= chrono::Duration::zero() {
             return false;
         }
-        let _guard = self.refresh_lock.lock().await;
-        let last = *self.last_attempt.read().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|t| self.now() - t < self.max_age) {
-            return false;
+        let now = self.now();
+        {
+            // Check and claim under one lock so concurrent page loads start one refresh.
+            let mut last = self.last_attempt.write().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| now - t < self.max_age) {
+                return false;
+            }
+            *last = Some(now);
         }
-        refresh(self, self.refresh_opts).await;
+        let state = self.clone();
+        tokio::spawn(async move { refresh(&state, state.refresh_opts).await });
         true
+    }
+
+    /// Whether a refresh is running right now.
+    fn refresh_in_flight(&self) -> bool {
+        self.refresh_lock.try_lock().is_err()
     }
 
     fn require_snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
@@ -557,6 +569,7 @@ fn fetch_extras(
 /// Download (or fall back to cached copies of) the forecast and publish it to `state`.
 /// If the XML fails but an earlier snapshot exists, it is rebuilt with any new JSON data.
 pub async fn refresh(state: &AppState, opts: RefreshOptions) {
+    let _one_at_a_time = state.refresh_lock.lock().await;
     let prev = state.snapshot();
     let prev_extras = prev.as_ref().map(|s| s.extras.clone()).unwrap_or_default();
     let now = state.now();
@@ -797,10 +810,25 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn stale_page_load_starts_exactly_one_background_refresh() {
+        let mut state = state_at(NOW);
+        state.max_age = chrono::Duration::minutes(15);
+        assert!(state.revalidate_if_stale());
+        assert!(
+            !state.revalidate_if_stale(),
+            "second load must not start another"
+        );
+        // Refreshes serialise: while one holds the lock, it reports as in flight.
+        let guard = state.refresh_lock.lock().await;
+        assert!(state.refresh_in_flight());
+        drop(guard);
+    }
+
+    #[tokio::test]
     async fn page_load_refresh_is_skipped_while_recent() {
         let mut state = state_at(NOW);
         // Disabled: never refreshes.
-        assert!(!state.refresh_if_stale().await);
+        assert!(!state.revalidate_if_stale());
         // Enabled, but an attempt just happened: still reuses the loaded data.
         state.max_age = chrono::Duration::minutes(15);
         *state.last_attempt.write().unwrap() = Some(state.now() - chrono::Duration::minutes(14));
@@ -824,7 +852,7 @@ mod tests {
             )
         };
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(json["refreshed"], false);
+        assert_eq!(json["refreshing"], false);
         assert_eq!(json["fetched_at"], "2026-09-30T18:45:00Z");
     }
 

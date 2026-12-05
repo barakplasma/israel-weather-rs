@@ -201,7 +201,7 @@ Server settings (flags or env vars):
 |---|---|---|
 | `--listen` | `WEATHER_LISTEN` | `127.0.0.1:8080` |
 | `--schedule` | `WEATHER_SCHEDULE` | `0 7 * * * *` (hourly at :07, Israel time; 5 or 6 field cron) |
-| `--max-age-minutes` | `WEATHER_MAX_AGE_MINUTES` | `15` (0–60). Opening the web page refreshes the forecast if the last refresh is older than this; `0` means cron schedule only |
+| `--max-age-minutes` | `WEATHER_MAX_AGE_MINUTES` | `15`. Opening the web page starts a background refresh if the last one is older than this many minutes (stale-while-revalidate); `0` means cron schedule only |
 | `--offline` | | only use cached copies |
 | `--ims-json` | `WEATHER_IMS_JSON` | `true`; `false` = XML only |
 

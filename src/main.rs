@@ -57,9 +57,10 @@ struct ServeArgs {
     #[arg(long, env = "WEATHER_SCHEDULE", default_value = israel_weather_rs::server::DEFAULT_SCHEDULE)]
     schedule: String,
 
-    /// A page load refreshes the forecast if the last refresh is older than this many minutes;
-    /// otherwise the data already loaded is served. 0 turns that off (cron schedule only)
-    #[arg(long, env = "WEATHER_MAX_AGE_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u32).range(0..=60))]
+    /// A page load starts a background refresh if the last refresh is older than this many
+    /// minutes (the page keeps showing the loaded data meanwhile). 0 turns that off (cron
+    /// schedule only)
+    #[arg(long, env = "WEATHER_MAX_AGE_MINUTES", default_value_t = 15)]
     max_age_minutes: u32,
 
     /// Also use the IMS website's JSON: real hourly forecast (rain chance, gusts) and warnings.

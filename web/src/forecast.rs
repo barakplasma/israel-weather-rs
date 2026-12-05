@@ -70,6 +70,13 @@ fn card_width() -> f64 {
     w.min(760.0) - 64.0
 }
 
+async fn sleep_ms(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
 /// "Updated Sat 05 Dec 14:07 (12 min ago)" in the viewer's timezone.
 fn updated_text(t: chrono::DateTime<chrono::Utc>) -> String {
     let offset_min = -js_sys::Date::new_0().get_timezone_offset() as i64;
@@ -107,29 +114,45 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
 
-    // Ask the server to refresh if its data is stale before loading forecasts. A failure
-    // (e.g. offline) just means we show whatever the server or service worker has.
+    // Stale-while-revalidate: show what the server has now, and if it started a refresh,
+    // poll until the data changes, then reload the forecasts. Failure (e.g. offline) just
+    // leaves what we have.
     let freshness = RwSignal::new(None::<Freshness>);
-    let ready = RwSignal::new(false);
+    let version = RwSignal::new(0u32);
     spawn_local(async move {
-        freshness.set(post_json::<Freshness>("/api/refresh").await.ok());
-        ready.set(true);
+        for _ in 0..8 {
+            let Ok(f) = post_json::<Freshness>("/api/refresh").await else {
+                break;
+            };
+            let changed = freshness
+                .get_untracked()
+                .is_some_and(|old| old.fetched_at != f.fetched_at);
+            let refreshing = f.refreshing;
+            freshness.set(Some(f));
+            if changed {
+                version.update(|v| *v += 1);
+            }
+            if !refreshing {
+                break;
+            }
+            sleep_ms(4000).await;
+        }
     });
 
     let forecast = LocalResource::new(move || {
         let p = place.get();
-        let ready = ready.get();
+        version.track();
         async move {
-            let p = p.filter(|_| ready)?;
+            let p = p?;
             let q = query(p.latitude, p.longitude).to_query();
             Some(get_json::<Forecast>(&format!("/v1/forecast?{q}")).await)
         }
     });
     let extras = LocalResource::new(move || {
         let p = place.get();
-        let ready = ready.get();
+        version.track();
         async move {
-            let p = p.filter(|_| ready)?;
+            let p = p?;
             get_json::<Extras>(&format!(
                 "/api/ims?latitude={}&longitude={}",
                 p.latitude, p.longitude
