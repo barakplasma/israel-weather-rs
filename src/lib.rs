@@ -12,6 +12,7 @@ use serde_xml_rs::from_str;
 
 pub mod client;
 pub mod hourly;
+mod http;
 pub mod ims_json;
 pub mod ims_structs;
 pub mod ims_website;
@@ -139,17 +140,10 @@ pub fn init_logging_with_default(default_filter: &str) {
         .try_init();
 }
 
-/// Sent on every request this crate makes to IMS, so they can see who we are.
-pub(crate) const USER_AGENT: &str = concat!(
-    "israel-weather-rs/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/barakplasma/israel-weather-rs)"
-);
-
 fn build_cache(offline: bool, dir: &std::path::Path) -> Result<Cache, Error> {
     // cached-path sends no User-Agent unless given a client builder that sets one.
     Ok(Cache::builder()
-        .client_builder(reqwest::blocking::Client::builder().user_agent(USER_AGENT))
+        .client_builder(http::builder())
         .dir(dir.to_path_buf())
         .connect_timeout(Duration::from_secs(60))
         .timeout(Duration::from_secs(60))
@@ -356,10 +350,10 @@ mod tests {
         let request = server.join().unwrap().to_lowercase();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            request.contains(&format!("user-agent: {}", USER_AGENT.to_lowercase())),
+            request.contains(&format!("user-agent: {}", http::USER_AGENT.to_lowercase())),
             "{request}"
         );
-        assert!(USER_AGENT.starts_with("israel-weather-rs/"));
+        assert!(http::USER_AGENT.starts_with("israel-weather-rs/"));
     }
 
     #[test]
