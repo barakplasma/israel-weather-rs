@@ -118,43 +118,44 @@ pub fn ForecastPage() -> impl IntoView {
     // poll until the data changes, then reload the forecasts. Failure (e.g. offline) just
     // leaves what we have.
     let freshness = RwSignal::new(None::<Freshness>);
-    let version = RwSignal::new(0u32);
+    // The first answer (or failure) is quick; forecasts wait for it so they load once, with
+    // the data version in the URL.
+    let checked = RwSignal::new(false);
     spawn_local(async move {
         for _ in 0..8 {
             let Ok(f) = post_json::<Freshness>("/api/refresh").await else {
                 break;
             };
-            let changed = freshness
-                .get_untracked()
-                .is_some_and(|old| old.fetched_at != f.fetched_at);
             let refreshing = f.refreshing;
             freshness.set(Some(f));
-            if changed {
-                version.update(|v| *v += 1);
-            }
+            checked.set(true);
             if !refreshing {
                 break;
             }
             sleep_ms(4000).await;
         }
+        checked.set(true);
     });
+    // `v` changes whenever the server's data does, so a CDN or browser copy of the previous
+    // version is never reused after a refresh (and reloads happen by themselves).
+    let version = move || freshness.get().map_or(0, |f| f.fetched_at.timestamp());
 
     let forecast = LocalResource::new(move || {
-        let p = place.get();
-        version.track();
+        let p = place.get().filter(|_| checked.get());
+        let v = version();
         async move {
             let p = p?;
             let q = query(p.latitude, p.longitude).to_query();
-            Some(get_json::<Forecast>(&format!("/v1/forecast?{q}")).await)
+            Some(get_json::<Forecast>(&format!("/v1/forecast?{q}&v={v}")).await)
         }
     });
     let extras = LocalResource::new(move || {
-        let p = place.get();
-        version.track();
+        let p = place.get().filter(|_| checked.get());
+        let v = version();
         async move {
             let p = p?;
             get_json::<Extras>(&format!(
-                "/api/ims?latitude={}&longitude={}",
+                "/api/ims?latitude={}&longitude={}&v={v}",
                 p.latitude, p.longitude
             ))
             .await

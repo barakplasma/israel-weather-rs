@@ -127,7 +127,7 @@ classDiagram
 
 ### Refresh lifecycle
 
-`refresh()` holds `refresh_lock` for its whole run, so the cron schedule and page loads never download concurrently. A page load is stale-while-revalidate: `POST /api/refresh` returns immediately with the loaded data's `fetched_at`, and starts a background refresh only if the last attempt (successful or not) is older than `--max-age-minutes` (default 15; 0 disables). The attempt time is claimed under one lock, so simultaneous page loads start a single refresh.
+`refresh()` holds `refresh_lock` for its whole run, so the cron schedule and page loads never download concurrently. It also enforces a 5-minute floor between real IMS downloads, with exponential backoff (10, 20, 40, 60 minutes) after a failing source, so no schedule or page load can exceed it. See [caching.md](caching.md). A page load is stale-while-revalidate: `POST /api/refresh` returns immediately with the loaded data's `fetched_at`, and starts a background refresh only if the last attempt (successful or not) is older than `--max-age-minutes` (default 15; 0 disables). The attempt time is claimed under one lock, so simultaneous page loads start a single refresh.
 
 ```mermaid
 sequenceDiagram
