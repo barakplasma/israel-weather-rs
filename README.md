@@ -138,6 +138,8 @@ flowchart LR
   Snap --> Status["/api/status"]
   Types[["weather-api crate<br/>shared response types"]] -.- OM & Extras & Status
   UI["web UI (Leptos/WASM, embedded)"] -->|fetch| OM & Extras & Status
+  UI -->|"POST on page load"| Refresh["/api/refresh<br/>background refresh if stale"]
+  Refresh -->|"5 min floor, backoff, one at a time"| Snap
   Types -.- UI
 ```
 
@@ -145,13 +147,14 @@ The server serializes, and the web UI deserializes, the same structs from `crate
 
 | Endpoint | Compatible with | Notes |
 |---|---|---|
-| `/` | | Web UI: location search, "near me", IMS warnings, 24h condition strip with rain bars and start/end times, week list with per-day graphs; tap or drag any chart for hourly values. Installable (PWA) and works offline with the last forecast viewed |
+| `/` | | Web UI: location search, "near me", IMS warnings, 24h condition strip with rain bars and start/end times, week list with per-day graphs; tap or drag any chart for hourly values. Shows when the data was last fetched ("Updated ... (12 min ago)"). Installable (PWA) and works offline with the last forecast viewed |
 | `/status` | | Status page for `/api/status`, refreshing every 30 s |
 | `/openapi.json` | | OpenAPI 3.1 schema, generated from the handlers and wire types |
 | `/v1/forecast?latitude=..&longitude=..` | [Open-Meteo](https://open-meteo.com/en/docs) | `hourly`, `daily`, `current`, `current_weather`, `timezone` (`GMT`, `auto`, IANA), `timeformat`, `forecast_days`, `past_days`, temperature/wind/precipitation units |
 | `/v1/forecast?..&hourly=ims_weather_code` (and `daily=`) | extension | The IMS weather code, finer than WMO ("Hot", "Dust", "Windy", "Frost"). Open-Meteo itself rejects this name; other clients never see it unless they ask. Daily values are IMS's own daily code on Israel days, else the day's most frequent hourly code |
 | `/v1/search?name=..&count=..` | [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) | The IMS locations, case-insensitive, name-prefix matches first. `results` is omitted when nothing matches |
 | `/api/ims?latitude=..&longitude=..` | | Nearest IMS location (and distance), its active and upcoming `warnings`, today's written `country_forecast` |
+| `POST /api/refresh` | | Called by the web UI on page load. If the last refresh is older than `--max-age-minutes` it starts one in the background and returns at once with `fetched_at` and `refreshing`, so the page shows data immediately and reloads when `fetched_at` changes |
 | `/api/status`, `/healthz` | | Data loaded (hourly rows by source, forecast range), cache files, last 24 refreshes with per-source errors, per-route request counts/latency, version/commit/memory. Health check is 503 until data is loaded |
 | `/weatherapi/locationforecast/2.0/compact?lat=..&lon=..` (and `/complete`) | [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation) | GeoJSON `timeseries` with `instant`, `next_1_hours`, `next_6_hours`, `next_12_hours`. Sends `Last-Modified`/`Expires` |
 
@@ -201,10 +204,26 @@ Server settings (flags or env vars):
 |---|---|---|
 | `--listen` | `WEATHER_LISTEN` | `127.0.0.1:8080` |
 | `--schedule` | `WEATHER_SCHEDULE` | `0 7 * * * *` (hourly at :07, Israel time; 5 or 6 field cron) |
+| `--max-age-minutes` | `WEATHER_MAX_AGE_MINUTES` | `15`. Opening the web page starts a background refresh if the last one is older than this many minutes (stale-while-revalidate); `0` means cron schedule only |
 | `--offline` | | only use cached copies |
 | `--ims-json` | `WEATHER_IMS_JSON` | `true`; `false` = XML only |
 
 `WEATHER_URL`, `WEATHER_IMS_BASE_URL` (default `https://ims.gov.il/en`), `WEATHER_CACHE_DIR` and `RUST_LOG` (default `info` for the server) apply as well. The server shuts down cleanly on SIGTERM, so it works fine as a Kubernetes Deployment with `/healthz` as its probe.
+
+### Refreshing and being polite to IMS
+
+Every download from IMS goes through one refresh that runs one at a time, whether the cron schedule or a page load asked for it. The server itself enforces:
+
+- at most one bulk download (the XML plus the IMS JSON feeds) per 5 minutes, whatever `--schedule` or `--max-age-minutes` say;
+- exponential backoff when a source fails: 10, 20, 40, then 60 minutes between attempts, reset after a clean run;
+- a per-endpoint cache time (5 minutes, 1 hour or 24 hours) and one shared lock for the IMS-website-compatible routes;
+- a `User-Agent` of `israel-weather-rs/<version> (+https://github.com/barakplasma/israel-weather-rs)` on every request to IMS.
+
+`--max-age-minutes` only decides when a page load asks for a refresh; the limits above decide whether IMS is actually called.
+
+### Caching and CDNs
+
+Public responses carry a short browser `Cache-Control` and a `CDN-Cache-Control` with `stale-while-revalidate` and `stale-if-error`, so a CDN keeps serving a copy if the server is briefly down. The web UI adds `v=<fetched_at>` to its forecast requests, so a refresh is never hidden behind a cached copy. Cloudflare needs a Cache Rule before it caches any of the JSON; see [Caching and IMS protection](docs/caching.md) for the header table and the setup.
 
 ## Environment variables
 

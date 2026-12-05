@@ -15,6 +15,16 @@ pub struct Status {
     pub requests: Vec<RouteStats>,
 }
 
+/// Reply of `POST /api/refresh`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Freshness {
+    /// When the XML forecast behind the served data was last downloaded.
+    pub fetched_at: DateTime<Utc>,
+    /// A refresh is running; call again shortly to pick up the new data.
+    pub refreshing: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Server {

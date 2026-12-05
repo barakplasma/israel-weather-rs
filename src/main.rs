@@ -57,6 +57,12 @@ struct ServeArgs {
     #[arg(long, env = "WEATHER_SCHEDULE", default_value = israel_weather_rs::server::DEFAULT_SCHEDULE)]
     schedule: String,
 
+    /// A page load starts a background refresh if the last refresh is older than this many
+    /// minutes (the page keeps showing the loaded data meanwhile). 0 turns that off (cron
+    /// schedule only)
+    #[arg(long, env = "WEATHER_MAX_AGE_MINUTES", default_value_t = 15)]
+    max_age_minutes: u32,
+
     /// Also use the IMS website's JSON: real hourly forecast (rain chance, gusts) and warnings.
     /// The XML forecast is always fetched and used as the fallback
     #[arg(long, env = "WEATHER_IMS_JSON", default_value_t = true, action = clap::ArgAction::Set)]
@@ -81,6 +87,7 @@ fn serve(args: ServeArgs, offline: bool) -> Result<(), Box<dyn std::error::Error
                     offline,
                     ims_json: args.ims_json,
                 },
+                max_age_minutes: args.max_age_minutes,
             },
         ));
     // Flush error reports first (2 s cap), then the OTel exporters.

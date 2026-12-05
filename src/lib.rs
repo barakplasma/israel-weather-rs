@@ -12,6 +12,7 @@ use serde_xml_rs::from_str;
 
 pub mod client;
 pub mod hourly;
+mod http;
 pub mod ims_json;
 pub mod ims_structs;
 pub mod ims_website;
@@ -140,7 +141,9 @@ pub fn init_logging_with_default(default_filter: &str) {
 }
 
 fn build_cache(offline: bool, dir: &std::path::Path) -> Result<Cache, Error> {
+    // cached-path sends no User-Agent unless given a client builder that sets one.
     Ok(Cache::builder()
+        .client_builder(http::builder())
         .dir(dir.to_path_buf())
         .connect_timeout(Duration::from_secs(60))
         .timeout(Duration::from_secs(60))
@@ -325,6 +328,32 @@ mod tests {
 
     fn utc(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s).unwrap().into()
+    }
+
+    #[test]
+    fn xml_download_identifies_the_app() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/forecast.xml", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc");
+            request
+        });
+        let dir = std::env::temp_dir().join(format!("iwrs-ua-{}", std::process::id()));
+        // The body is not a forecast, so this fails after downloading; only the request matters.
+        let _ = forecast_with_config(false, &dir, &url);
+        let request = server.join().unwrap().to_lowercase();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            request.contains(&format!("user-agent: {}", http::USER_AGENT.to_lowercase())),
+            "{request}"
+        );
+        assert!(http::USER_AGENT.starts_with("israel-weather-rs/"));
     }
 
     #[test]
