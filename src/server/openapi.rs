@@ -16,6 +16,7 @@ use utoipa::OpenApi;
         super::api::search,
         super::api::extras,
         super::api::status,
+        super::api::refresh_if_stale,
         super::ims_website::current,
         super::ims_website::forecast,
         super::ims_website::locations,

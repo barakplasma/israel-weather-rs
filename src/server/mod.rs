@@ -21,7 +21,7 @@ use std::sync::{Arc, RwLock};
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Asia::Jerusalem;
@@ -135,6 +135,13 @@ pub struct AppState {
     clock: Clock,
     stats: Arc<stats::Stats>,
     website: ims_website::WebsiteCache,
+    /// Page loads refresh the forecast when the last attempt is older than this
+    /// (`Duration::zero()` disables that).
+    max_age: chrono::Duration,
+    refresh_opts: RefreshOptions,
+    last_attempt: Arc<RwLock<Option<DateTime<Utc>>>>,
+    /// Serialises on-demand refreshes so a burst of page loads downloads once.
+    refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -146,6 +153,13 @@ impl AppState {
             stats: Arc::new(stats::Stats::new(clock())),
             clock,
             website: ims_website::WebsiteCache::new(true, true),
+            max_age: chrono::Duration::zero(),
+            refresh_opts: RefreshOptions {
+                offline: true,
+                ims_json: true,
+            },
+            last_attempt: Arc::default(),
+            refresh_lock: Arc::default(),
         }
     }
 
@@ -170,6 +184,22 @@ impl AppState {
 
     fn set_next_refresh(&self, t: Option<DateTime<Utc>>) {
         *self.next_refresh.write().unwrap_or_else(|e| e.into_inner()) = t;
+    }
+
+    /// Refresh now unless the last attempt (scheduled or on demand) is within `max_age`.
+    /// Returns whether it refreshed. Attempts count even when they fail, so an upstream
+    /// outage is not hammered by every page load.
+    async fn refresh_if_stale(&self) -> bool {
+        if self.max_age <= chrono::Duration::zero() {
+            return false;
+        }
+        let _guard = self.refresh_lock.lock().await;
+        let last = *self.last_attempt.read().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| self.now() - t < self.max_age) {
+            return false;
+        }
+        refresh(self, self.refresh_opts).await;
+        true
     }
 
     fn require_snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
@@ -408,6 +438,7 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/status", get(api::status))
         .route("/api/ims", get(api::extras))
+        .route("/api/refresh", post(api::refresh_if_stale))
         .route("/{language}/now_analysis/{lid}", get(ims_website::current))
         .route(
             "/{language}/full_forecast_data/{lid}",
@@ -529,6 +560,7 @@ pub async fn refresh(state: &AppState, opts: RefreshOptions) {
     let prev = state.snapshot();
     let prev_extras = prev.as_ref().map(|s| s.extras.clone()).unwrap_or_default();
     let now = state.now();
+    *state.last_attempt.write().unwrap_or_else(|e| e.into_inner()) = Some(now);
     let started = std::time::Instant::now();
     let result = tokio::task::spawn_blocking(move || {
         let xml = crate::get_israeli_weather_forecast(opts.offline);
@@ -614,6 +646,8 @@ pub struct ServeOptions {
     pub listen: SocketAddr,
     pub schedule: String,
     pub refresh: RefreshOptions,
+    /// Minutes; a page load refreshes if the last refresh is older. 0 disables.
+    pub max_age_minutes: u32,
 }
 
 /// Run the server until SIGINT/SIGTERM.
@@ -621,6 +655,8 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
     let schedule = parse_schedule(&opts.schedule)?;
     let mut state = AppState::new(&opts.schedule, Arc::new(Utc::now));
     state.website = ims_website::WebsiteCache::new(opts.refresh.offline, opts.refresh.ims_json);
+    state.max_age = chrono::Duration::minutes(opts.max_age_minutes.into());
+    state.refresh_opts = opts.refresh;
 
     refresh(&state, opts.refresh).await;
     if state.snapshot().is_none() {
@@ -756,6 +792,35 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    #[tokio::test]
+    async fn page_load_refresh_is_skipped_while_recent() {
+        let mut state = state_at(NOW);
+        // Disabled: never refreshes.
+        assert!(!state.refresh_if_stale().await);
+        // Enabled, but an attempt just happened: still reuses the loaded data.
+        state.max_age = chrono::Duration::minutes(15);
+        *state.last_attempt.write().unwrap() = Some(state.now() - chrono::Duration::minutes(14));
+        let (status, json) = {
+            let response = tower::ServiceExt::oneshot(
+                router(state.clone()),
+                axum::http::Request::post("/api/refresh")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            let status = response.status();
+            let body = http_body_util::BodyExt::collect(response.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap())
+        };
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["refreshed"], false);
+        assert_eq!(json["fetched_at"], "2026-09-30T18:45:00Z");
+    }
 
     #[test]
     fn shared_cache_policy_is_explicit() {

@@ -8,9 +8,10 @@ use wasm_bindgen::prelude::Closure;
 use weather_api::geocoding::{Place, SearchResponse};
 use weather_api::ims::Extras;
 use weather_api::openmeteo::Forecast;
+use weather_api::status::Freshness;
 
 use crate::charts::{DayGraph, Strip};
-use crate::get_json;
+use crate::{get_json, post_json};
 use crate::icons::{Icon, label};
 use crate::model::{Model, query, rain_summary, weekday};
 
@@ -69,6 +70,19 @@ fn card_width() -> f64 {
     w.min(760.0) - 64.0
 }
 
+/// "Updated Sat 05 Dec 14:07 (12 min ago)" in the viewer's timezone.
+fn updated_text(t: chrono::DateTime<chrono::Utc>) -> String {
+    let offset_min = -js_sys::Date::new_0().get_timezone_offset() as i64;
+    let local = t + chrono::Duration::minutes(offset_min);
+    let age = ((js_sys::Date::now() as i64 - t.timestamp_millis()) / 60_000).max(0);
+    let ago = if age < 60 {
+        format!("{age} min ago")
+    } else {
+        format!("{}h {}m ago", age / 60, age % 60)
+    };
+    format!("Updated {} ({ago})", local.format("%a %d %b %H:%M"))
+}
+
 #[component]
 pub fn ForecastPage() -> impl IntoView {
     let place = RwSignal::new(saved_place());
@@ -93,18 +107,29 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
 
+    // Ask the server to refresh if its data is stale before loading forecasts. A failure
+    // (e.g. offline) just means we show whatever the server or service worker has.
+    let freshness = RwSignal::new(None::<Freshness>);
+    let ready = RwSignal::new(false);
+    spawn_local(async move {
+        freshness.set(post_json::<Freshness>("/api/refresh").await.ok());
+        ready.set(true);
+    });
+
     let forecast = LocalResource::new(move || {
         let p = place.get();
+        let ready = ready.get();
         async move {
-            let p = p?;
+            let p = p.filter(|_| ready)?;
             let q = query(p.latitude, p.longitude).to_query();
             Some(get_json::<Forecast>(&format!("/v1/forecast?{q}")).await)
         }
     });
     let extras = LocalResource::new(move || {
         let p = place.get();
+        let ready = ready.get();
         async move {
-            let p = p?;
+            let p = p.filter(|_| ready)?;
             get_json::<Extras>(&format!(
                 "/api/ims?latitude={}&longitude={}",
                 p.latitude, p.longitude
@@ -192,6 +217,7 @@ pub fn ForecastPage() -> impl IntoView {
             </div>
         </header>
         {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+        {move || freshness.get().map(|f| view! { <p class="muted updated">{updated_text(f.fetched_at)}</p> })}
         {move || extras.get().flatten().map(|e| view! { <Warnings extras=e/> })}
         <Transition fallback=|| view! { <div class="card skeleton"></div> }>
             {move || {
