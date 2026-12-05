@@ -146,6 +146,21 @@ pub async fn extras(
     }))
 }
 
+/// Called by the web UI on page load. If the last refresh is older than the server's max age
+/// (`--max-age-minutes`), starts one in the background and returns at once (stale-while-
+/// revalidate). Reports how fresh the data is and whether a refresh is running.
+#[utoipa::path(post, path = "/api/refresh", tag = "ops",
+    responses((status = 200, body = status::Freshness), (status = 503, description = "No forecast loaded yet", body = weather_api::ApiError)))]
+pub async fn refresh_if_stale(
+    State(state): State<AppState>,
+) -> Result<Json<status::Freshness>, ApiError> {
+    let started = state.revalidate_if_stale();
+    Ok(Json(status::Freshness {
+        fetched_at: state.require_snapshot()?.fetched_at,
+        refreshing: started || state.refresh_in_flight(),
+    }))
+}
+
 /// Resident set size from `/proc/self/status` (Linux only).
 fn rss_bytes() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;

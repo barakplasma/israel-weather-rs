@@ -11,7 +11,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Serialize;
@@ -21,11 +20,6 @@ use tracing::{trace, warn};
 use crate::Error;
 
 const DEFAULT_BASE_URL: &str = "https://ims.gov.il/en";
-const USER_AGENT: &str = concat!(
-    "israel-weather-rs/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/barakplasma/israel-weather-rs)"
-);
 
 pub const FULL_FORECAST: &str = "ims_full_forecast_data";
 pub const WARNINGS: &str = "warnings";
@@ -418,13 +412,12 @@ fn cache_file(endpoint: &str) -> PathBuf {
 }
 
 fn download(endpoint: &str) -> Result<String, Error> {
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(USER_AGENT)
-        .connect_timeout(Duration::from_secs(30))
-        .timeout(Duration::from_secs(120))
-        .build()?;
     let url = format!("{}/{endpoint}", base_url());
-    Ok(client.get(url).send()?.error_for_status()?.text()?)
+    Ok(crate::http::client()?
+        .get(url)
+        .send()?
+        .error_for_status()?
+        .text()?)
 }
 
 /// Fetch an IMS JSON endpoint and parse it. A successfully parsed response is saved to the

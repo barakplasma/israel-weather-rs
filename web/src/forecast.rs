@@ -8,11 +8,12 @@ use wasm_bindgen::prelude::Closure;
 use weather_api::geocoding::{Place, SearchResponse};
 use weather_api::ims::{Extras, NearbyObservation};
 use weather_api::openmeteo::Forecast;
+use weather_api::status::Freshness;
 
 use crate::charts::{DayGraph, Strip};
-use crate::get_json;
 use crate::icons::{Icon, label};
 use crate::model::{Model, query, rain_summary, weekday};
+use crate::{get_json, post_json};
 
 const PLACE_KEY: &str = "place";
 const DEFAULT_PLACE: &str = "Tel Aviv Coast";
@@ -69,6 +70,26 @@ fn card_width() -> f64 {
     w.min(760.0) - 64.0
 }
 
+async fn sleep_ms(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
+/// "Updated Sat 05 Dec 14:07 (12 min ago)" in the viewer's timezone.
+fn updated_text(t: chrono::DateTime<chrono::Utc>) -> String {
+    let offset_min = -js_sys::Date::new_0().get_timezone_offset() as i64;
+    let local = t + chrono::Duration::minutes(offset_min);
+    let age = ((js_sys::Date::now() as i64 - t.timestamp_millis()) / 60_000).max(0);
+    let ago = if age < 60 {
+        format!("{age} min ago")
+    } else {
+        format!("{}h {}m ago", age / 60, age % 60)
+    };
+    format!("Updated {} ({ago})", local.format("%a %d %b %H:%M"))
+}
+
 #[component]
 pub fn ForecastPage() -> impl IntoView {
     let place = RwSignal::new(saved_place());
@@ -93,27 +114,63 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
 
+    // Stale-while-revalidate: show what the server has now, and if it started a refresh,
+    // poll until the data changes, then reload the forecasts. Failure (e.g. offline) just
+    // leaves what we have.
+    let freshness = RwSignal::new(None::<Freshness>);
+    // The first answer (or failure) is quick; forecasts wait for it so they load once, with
+    // the data version in the URL.
+    let checked = RwSignal::new(false);
+    let revalidate = move || {
+        spawn_local(async move {
+            for _ in 0..8 {
+                let Ok(f) = post_json::<Freshness>("/api/refresh").await else {
+                    break;
+                };
+                let refreshing = f.refreshing;
+                freshness.set(Some(f));
+                checked.set(true);
+                if !refreshing {
+                    break;
+                }
+                sleep_ms(4000).await;
+            }
+            checked.set(true);
+        });
+    };
+    revalidate();
+    // `v` changes whenever the server's data does, so a CDN or browser copy of the previous
+    // version is never reused after a refresh (and reloads happen by themselves).
+    let version = move || freshness.get().map_or(0, |f| f.fetched_at.timestamp());
+
+    // Reload every 5 minutes (observations, warnings and current analysis move faster than the
+    // forecast), asking the server to refresh first if it is stale.
     let tick = RwSignal::new(0u32);
     let _ = set_interval_with_handle(
-        move || tick.update(|t| *t = t.wrapping_add(1)),
+        move || {
+            tick.update(|t| *t = t.wrapping_add(1));
+            revalidate();
+        },
         std::time::Duration::from_secs(300),
     );
     let forecast = LocalResource::new(move || {
         tick.get();
-        let p = place.get();
+        let p = place.get().filter(|_| checked.get());
+        let v = version();
         async move {
             let p = p?;
             let q = query(p.latitude, p.longitude).to_query();
-            Some(get_json::<Forecast>(&format!("/v1/forecast?{q}")).await)
+            Some(get_json::<Forecast>(&format!("/v1/forecast?{q}&v={v}")).await)
         }
     });
     let extras = LocalResource::new(move || {
         tick.get();
-        let p = place.get();
+        let p = place.get().filter(|_| checked.get());
+        let v = version();
         async move {
             let p = p?;
             get_json::<Extras>(&format!(
-                "/api/ims?latitude={}&longitude={}",
+                "/api/ims?latitude={}&longitude={}&v={v}",
                 p.latitude, p.longitude
             ))
             .await
@@ -199,6 +256,7 @@ pub fn ForecastPage() -> impl IntoView {
             </div>
         </header>
         {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+        {move || freshness.get().map(|f| view! { <p class="muted updated">{updated_text(f.fetched_at)}</p> })}
         {move || extras.get().flatten().map(|e| view! { <Warnings extras=e/> })}
         <Transition fallback=|| view! { <div class="card skeleton"></div> }>
             {move || {

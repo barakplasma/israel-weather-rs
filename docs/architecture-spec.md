@@ -58,6 +58,10 @@ classDiagram
         Snapshot snapshot
         Stats stats
         WebsiteCache website
+        max_age
+        last_attempt
+        refresh_lock
+        revalidate_if_stale()
     }
     class Snapshot {
         LocationForecasts data
@@ -120,6 +124,57 @@ classDiagram
 - The existing IMS extras endpoint may include a typed current_analysis object, omitted entirely if no eligible cached or live record exists. Existing fields are unchanged.
 - Best-effort enrichment uses a one-second wait budget; if busy, unavailable, disabled, stale online, mismatched or timed out, the original response wins. Offline mode never makes network requests and may use matching-hour cached data even after the refresh TTL. A started bounded refresh can finish and warm the cache.
 - No PyO3 or new runtime dependency.
+
+### Refresh lifecycle
+
+`refresh()` holds `refresh_lock` for its whole run, so the cron schedule and page loads never download concurrently. It also enforces a 5-minute floor between real IMS downloads, with exponential backoff (10, 20, 40, 60 minutes) after a failing source, so no schedule or page load can exceed it. See [caching.md](caching.md). A page load is stale-while-revalidate: `POST /api/refresh` returns immediately with the loaded data's `fetched_at`, and starts a background refresh only if the last attempt (successful or not) is older than `--max-age-minutes` (default 15; 0 disables). The attempt time is claimed under one lock, so simultaneous page loads start a single refresh.
+
+```mermaid
+sequenceDiagram
+    participant S as Cron scheduler
+    participant B as Browser (Leptos PWA)
+    participant A as POST /api/refresh
+    participant St as AppState
+    participant I as IMS
+    S->>St: refresh() at schedule
+    B->>A: page load
+    A->>St: revalidate_if_stale()
+    alt last attempt within max age, or max age 0
+        St-->>A: false
+        A-->>B: fetched_at, refreshing = in flight?
+    else stale
+        St->>St: claim last_attempt
+        St-)St: spawn refresh()
+        A-->>B: stale fetched_at, refreshing = true
+    end
+    B->>B: render loaded forecast and "Updated" time
+    St->>St: take refresh_lock (one at a time)
+    St->>I: download XML and IMS JSON
+    I-->>St: data, or failure keeps previous snapshot
+    St->>St: publish new Snapshot
+    loop while refreshing, every 4 s, at most 8 times
+        B->>A: poll
+        A-->>B: new fetched_at
+    end
+    B->>B: fetched_at changed: reload forecast and extras
+```
+
+### Web UI build, serving and caching
+
+```mermaid
+flowchart LR
+    Src["web/: Leptos app, Rust to wasm"] -->|"trunk build --release"| Dist["web/dist: hashed assets, index.html, sw.js"]
+    Types["weather-api crate: shared wire types"] --> Src
+    Types --> Server
+    Dist -->|"build.rs: embed and pre-gzip"| Server["weather binary: axum"]
+    Server -->|"hashed assets: immutable, 1 year"| Browser
+    Server -->|"index.html, sw.js, manifest: no-cache"| Browser
+    Browser --> SW["Service worker"]
+    SW -->|"navigation, /v1, /api: network first, cached copy offline"| Server
+    SW -->|"other assets: cache first"| Cache[("Browser cache")]
+```
+
+The service worker only handles GET, so `POST /api/refresh` always reaches the server. API responses carry CDN `s-maxage` values (`/v1/forecast` 300 s, `/api/ims` 60 s), so with a CDN in front the page's "Updated" time can understate staleness slightly.
 
 ### Native request and fallback
 

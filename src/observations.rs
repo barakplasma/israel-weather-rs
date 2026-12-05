@@ -181,16 +181,18 @@ fn read_file(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn download(url: &str) -> Result<Vec<u8>, Error> {
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!(
-            "israel-weather-rs/",
-            env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/barakplasma/israel-weather-rs)"
-        ))
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    let client = match CLIENT.get() {
+        Some(client) => client.clone(),
+        None => {
+            let built = crate::http::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?;
+            CLIENT.get_or_init(|| built).clone()
+        }
+    };
     let mut data = Vec::new();
     client
         .get(url)

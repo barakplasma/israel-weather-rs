@@ -21,7 +21,7 @@ use std::sync::{Arc, RwLock};
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Asia::Jerusalem;
@@ -40,6 +40,19 @@ pub const DEFAULT_SCHEDULE: &str = "0 7 * * * *";
 /// Requests further than this from any IMS location are rejected rather than silently
 /// answered with a far-away forecast.
 const MAX_DISTANCE_KM: f64 = 100.0;
+
+/// Hard floor between real IMS bulk downloads (XML + JSON feeds). Enforced inside
+/// [`refresh`], so no schedule, page load or config value can go faster.
+const MIN_UPSTREAM_INTERVAL: chrono::Duration = chrono::Duration::minutes(5);
+/// Failed downloads back off exponentially (10, 20, 40 min) up to this.
+const MAX_UPSTREAM_BACKOFF: chrono::Duration = chrono::Duration::minutes(60);
+
+/// When IMS may next be called, and how many downloads in a row had a failing source.
+#[derive(Default)]
+struct UpstreamGate {
+    not_before: Option<DateTime<Utc>>,
+    failures: u32,
+}
 
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
@@ -136,6 +149,15 @@ pub struct AppState {
     stats: Arc<stats::Stats>,
     website: ims_website::WebsiteCache,
     observations: Arc<crate::observations::ObservationStore>,
+    /// Page loads refresh the forecast when the last attempt is older than this
+    /// (`Duration::zero()` disables that).
+    max_age: chrono::Duration,
+    refresh_opts: RefreshOptions,
+    last_attempt: Arc<RwLock<Option<DateTime<Utc>>>>,
+    /// Held for the whole of [`refresh`]: only one refresh runs at a time, whether it came
+    /// from the cron schedule or a page load.
+    refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    upstream: Arc<std::sync::Mutex<UpstreamGate>>,
 }
 
 impl AppState {
@@ -152,6 +174,14 @@ impl AppState {
                 "https://ims.gov.il/en",
                 true,
             )),
+            max_age: chrono::Duration::zero(),
+            refresh_opts: RefreshOptions {
+                offline: true,
+                ims_json: true,
+            },
+            last_attempt: Arc::default(),
+            refresh_lock: Arc::default(),
+            upstream: Arc::default(),
         }
     }
 
@@ -176,6 +206,59 @@ impl AppState {
 
     fn set_next_refresh(&self, t: Option<DateTime<Utc>>) {
         *self.next_refresh.write().unwrap_or_else(|e| e.into_inner()) = t;
+    }
+
+    /// Stale-while-revalidate: if the last attempt (scheduled or on demand) is older than
+    /// `max_age`, start a refresh in the background and return true. The caller keeps
+    /// serving the data already loaded. Attempts count even when they fail, so an upstream
+    /// outage is not hammered by page loads.
+    fn revalidate_if_stale(&self) -> bool {
+        if self.max_age <= chrono::Duration::zero() {
+            return false;
+        }
+        if self.upstream_blocked() {
+            return false;
+        }
+        let now = self.now();
+        {
+            // Check and claim under one lock so concurrent page loads start one refresh.
+            let mut last = self.last_attempt.write().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| now - t < self.max_age) {
+                return false;
+            }
+            *last = Some(now);
+        }
+        let state = self.clone();
+        tokio::spawn(async move { refresh(&state, state.refresh_opts).await });
+        true
+    }
+
+    /// Whether the floor or a failure backoff currently forbids calling IMS.
+    fn upstream_blocked(&self) -> bool {
+        let gate = self.upstream.lock().unwrap_or_else(|e| e.into_inner());
+        gate.not_before.is_some_and(|t| self.now() < t)
+    }
+
+    /// Record a finished download: the next one is allowed after the floor, or after an
+    /// exponential backoff if any source failed.
+    fn note_upstream(&self, failed: bool) {
+        let mut gate = self.upstream.lock().unwrap_or_else(|e| e.into_inner());
+        gate.failures = if failed {
+            gate.failures.saturating_add(1)
+        } else {
+            0
+        };
+        let wait = if failed {
+            (MIN_UPSTREAM_INTERVAL * (1 << gate.failures.min(4))).min(MAX_UPSTREAM_BACKOFF)
+        } else {
+            MIN_UPSTREAM_INTERVAL
+        };
+        gate.not_before = Some(self.now() + wait);
+    }
+
+    /// Whether a refresh is running right now.
+    fn refresh_in_flight(&self) -> bool {
+        self.refresh_lock.try_lock().is_err()
     }
 
     fn require_snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
@@ -347,32 +430,57 @@ async fn allow_any_origin(mut response: Response) -> Response {
     response
 }
 
-// Only explicitly public, successful responses are eligible for shared caching.
-// Keep browser revalidation separate from the CDN TTL.
-fn cache_policy(path: &str, stale: bool) -> &'static str {
+/// Browser and CDN lifetimes for a public response: `(Cache-Control, CDN-Cache-Control)`.
+///
+/// The CDN gets its own header (RFC 9213) because `s-maxage` implies `proxy-revalidate`, which
+/// disables stale-while-revalidate and stale-if-error at the edge. The edge serves a stale copy
+/// while it refetches, and for a day if the origin errors. Browsers keep a short lifetime; the
+/// web UI adds `v=<fetched_at>` to its requests so a refresh is never masked by a cached copy.
+fn cache_policy(path: &str, stale: bool) -> (&'static str, Option<&'static str>) {
+    const NONE: (&str, Option<&str>) = ("no-store", None);
     if stale {
-        return "no-store";
+        return NONE;
     }
     match path {
-        "/v1/forecast" => "public, max-age=0, s-maxage=300",
-        "/v1/search" => "public, max-age=0, s-maxage=86400",
-        "/openapi.json" => "public, max-age=0, s-maxage=3600",
-        "/api/ims" => "public, max-age=0, s-maxage=60, must-revalidate",
+        "/v1/forecast" => (
+            "public, max-age=60",
+            Some("max-age=300, stale-while-revalidate=300, stale-if-error=86400"),
+        ),
+        "/v1/search" => (
+            "public, max-age=3600",
+            Some("max-age=86400, stale-while-revalidate=86400, stale-if-error=604800"),
+        ),
+        "/openapi.json" => (
+            "public, max-age=300",
+            Some("max-age=3600, stale-while-revalidate=3600, stale-if-error=86400"),
+        ),
+        "/api/ims" => (
+            "public, max-age=30",
+            Some("max-age=60, stale-while-revalidate=240, stale-if-error=86400"),
+        ),
         _ => match path.split('/').collect::<Vec<_>>().as_slice() {
-            ["", "en" | "he", "full_forecast_data", _] => "public, max-age=0, s-maxage=900",
-            ["", "en" | "he", "now_analysis", _] | ["", "en" | "he", "warnings"] => {
-                "public, max-age=0, s-maxage=60, must-revalidate"
-            }
-            ["", "en" | "he", "radar_satellite"] => {
-                "public, max-age=0, s-maxage=300, must-revalidate"
-            }
+            ["", "en" | "he", "full_forecast_data", _] => (
+                "public, max-age=60",
+                Some("max-age=900, stale-while-revalidate=900, stale-if-error=86400"),
+            ),
+            ["", "en" | "he", "now_analysis", _] | ["", "en" | "he", "warnings"] => (
+                "public, max-age=30",
+                Some("max-age=60, stale-while-revalidate=240, stale-if-error=86400"),
+            ),
+            ["", "en" | "he", "radar_satellite"] => (
+                "public, max-age=60",
+                Some("max-age=300, stale-while-revalidate=300, stale-if-error=86400"),
+            ),
             [
                 "",
                 "en" | "he",
                 "locations_info" | "warnings_metadata" | "weather_codes" | "wind_directions"
                 | "regions" | "sea_regions",
-            ] => "public, max-age=0, s-maxage=86400",
-            _ => "no-store",
+            ] => (
+                "public, max-age=3600",
+                Some("max-age=86400, stale-while-revalidate=86400, stale-if-error=604800"),
+            ),
+            _ => NONE,
         },
     }
 }
@@ -392,7 +500,7 @@ async fn cache_headers(request: axum::extract::Request, next: axum::middleware::
         || !response.status().is_success()
         || response.headers().contains_key(header::SET_COOKIE)
     {
-        Some("no-store")
+        Some(("no-store", None))
     } else if response.headers().contains_key(header::CACHE_CONTROL)
         || response.headers().contains_key(header::EXPIRES)
     {
@@ -400,10 +508,12 @@ async fn cache_headers(request: axum::extract::Request, next: axum::middleware::
     } else {
         Some(cache_policy(&path, false))
     };
-    if let Some(policy) = policy {
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
+    if let Some((browser, cdn)) = policy {
+        let h = response.headers_mut();
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(browser));
+        if let Some(cdn) = cdn {
+            h.insert("cdn-cache-control", HeaderValue::from_static(cdn));
+        }
     }
     response
 }
@@ -414,6 +524,7 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/status", get(api::status))
         .route("/api/ims", get(api::extras))
+        .route("/api/refresh", post(api::refresh_if_stale))
         .route("/{language}/now_analysis/{lid}", get(ims_website::current))
         .route(
             "/{language}/full_forecast_data/{lid}",
@@ -532,9 +643,18 @@ fn fetch_extras(
 /// Download (or fall back to cached copies of) the forecast and publish it to `state`.
 /// If the XML fails but an earlier snapshot exists, it is rebuilt with any new JSON data.
 pub async fn refresh(state: &AppState, opts: RefreshOptions) {
+    let _one_at_a_time = state.refresh_lock.lock().await;
+    if !opts.offline && state.upstream_blocked() {
+        info!("skipping IMS refresh: minimum interval or failure backoff in effect");
+        return;
+    }
     let prev = state.snapshot();
     let prev_extras = prev.as_ref().map(|s| s.extras.clone()).unwrap_or_default();
     let now = state.now();
+    *state
+        .last_attempt
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(now);
     let started = std::time::Instant::now();
     let result = tokio::task::spawn_blocking(move || {
         let xml = crate::get_israeli_weather_forecast(opts.offline);
@@ -551,6 +671,9 @@ pub async fn refresh(state: &AppState, opts: RefreshOptions) {
     })
     .await;
     let result = result.map(|(xml, extras, sources)| {
+        if !opts.offline {
+            state.note_upstream(sources.iter().any(|s| s.error.is_some()));
+        }
         state.stats.record_refresh(Refresh {
             started_at: now,
             duration_ms: started.elapsed().as_millis() as u64,
@@ -575,7 +698,12 @@ pub async fn refresh(state: &AppState, opts: RefreshOptions) {
                 ));
             }
         }
-        Err(e) => error!("forecast refresh task panicked: {e}"),
+        Err(e) => {
+            if !opts.offline {
+                state.note_upstream(true);
+            }
+            error!("forecast refresh task panicked: {e}");
+        }
     }
 }
 
@@ -620,6 +748,8 @@ pub struct ServeOptions {
     pub listen: SocketAddr,
     pub schedule: String,
     pub refresh: RefreshOptions,
+    /// Minutes; a page load refreshes if the last refresh is older. 0 disables.
+    pub max_age_minutes: u32,
 }
 
 /// Run the server until SIGINT/SIGTERM.
@@ -645,6 +775,8 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
         }
     });
+    state.max_age = chrono::Duration::minutes(opts.max_age_minutes.into());
+    state.refresh_opts = opts.refresh;
 
     refresh(&state, opts.refresh).await;
     if state.snapshot().is_none() {
@@ -781,26 +913,124 @@ mod tests {
     use super::test_support::*;
     use super::*;
 
+    #[tokio::test]
+    async fn stale_page_load_starts_exactly_one_background_refresh() {
+        let mut state = state_at(NOW);
+        state.max_age = chrono::Duration::minutes(15);
+        assert!(state.revalidate_if_stale());
+        assert!(
+            !state.revalidate_if_stale(),
+            "second load must not start another"
+        );
+        // Refreshes serialise: while one holds the lock, it reports as in flight.
+        let guard = state.refresh_lock.lock().await;
+        assert!(state.refresh_in_flight());
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn ims_floor_and_failure_backoff() {
+        let mut state = state_at(NOW);
+        state.max_age = chrono::Duration::minutes(1);
+        assert!(!state.upstream_blocked(), "first download is allowed");
+        let wait = |s: &AppState| s.upstream.lock().unwrap().not_before.unwrap() - s.now();
+        state.note_upstream(false);
+        assert!(state.upstream_blocked());
+        assert_eq!(wait(&state), chrono::Duration::minutes(5));
+        // While blocked, a stale page load must not start a refresh.
+        assert!(!state.revalidate_if_stale());
+        for minutes in [10, 20, 40, 60, 60] {
+            state.note_upstream(true);
+            assert_eq!(wait(&state), chrono::Duration::minutes(minutes));
+        }
+        state.note_upstream(false);
+        assert_eq!(wait(&state), chrono::Duration::minutes(5), "success resets");
+    }
+
+    #[tokio::test]
+    async fn page_load_refresh_is_skipped_while_recent() {
+        let mut state = state_at(NOW);
+        // Disabled: never refreshes.
+        assert!(!state.revalidate_if_stale());
+        // Enabled, but an attempt just happened: still reuses the loaded data.
+        state.max_age = chrono::Duration::minutes(15);
+        *state.last_attempt.write().unwrap() = Some(state.now() - chrono::Duration::minutes(14));
+        let (status, json) = {
+            let response = tower::ServiceExt::oneshot(
+                router(state.clone()),
+                axum::http::Request::post("/api/refresh")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            let status = response.status();
+            let body = http_body_util::BodyExt::collect(response.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            )
+        };
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["refreshing"], false);
+        assert_eq!(json["fetched_at"], "2026-09-30T18:45:00Z");
+    }
+
+    #[tokio::test]
+    async fn version_param_is_ignored_by_cached_endpoints() {
+        let q = "latitude=32.08&longitude=34.78";
+        for path in ["/v1/forecast", "/api/ims"] {
+            let (status, _, _) = request(state_at(NOW), &format!("{path}?{q}&v=1759257900")).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+        }
+    }
+
     #[test]
     fn shared_cache_policy_is_explicit() {
-        assert!(cache_policy("/v1/forecast", false).contains("s-maxage=300"));
-        assert!(cache_policy("/en/full_forecast_data/2", false).contains("s-maxage=900"));
-        assert_eq!(cache_policy("/en/warnings", true), "no-store");
-        assert_eq!(cache_policy("/healthz", false), "no-store");
-        assert_eq!(cache_policy("/api/status", false), "no-store");
-        assert_eq!(cache_policy("/unknown", false), "no-store");
+        let cdn = |p| cache_policy(p, false).1.unwrap();
+        assert!(cdn("/v1/forecast").starts_with("max-age=300, stale-while-revalidate"));
+        assert!(cdn("/en/full_forecast_data/2").starts_with("max-age=900,"));
+        // s-maxage and must-revalidate would disable stale-while-revalidate at the CDN.
+        for p in [
+            "/v1/forecast",
+            "/v1/search",
+            "/api/ims",
+            "/en/warnings",
+            "/openapi.json",
+        ] {
+            let (browser, cdn) = cache_policy(p, false);
+            assert!(!browser.contains("s-maxage") && !browser.contains("must-revalidate"));
+            assert!(cdn.unwrap().contains("stale-if-error"), "{p}");
+        }
+        for p in [
+            "/en/warnings",
+            "/healthz",
+            "/api/status",
+            "/api/refresh",
+            "/unknown",
+        ] {
+            let stale = p == "/en/warnings";
+            assert_eq!(cache_policy(p, stale), ("no-store", None), "{p}");
+        }
     }
 
     #[tokio::test]
     async fn cache_headers_on_public_and_health_routes() {
         let (status, headers, _) = request(state_at(NOW), "/v1/search?name=Tel").await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            headers[header::CACHE_CONTROL],
-            "public, max-age=0, s-maxage=86400"
+        assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=3600");
+        assert!(
+            headers["cdn-cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("max-age=86400")
         );
         let (_, headers, _) = request(state_at(NOW), "/healthz").await;
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert!(!headers.contains_key("cdn-cache-control"));
         let (_, headers, _) = request(state_at(NOW), "/nope.js").await;
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     }
