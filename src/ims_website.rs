@@ -246,11 +246,7 @@ impl WebsiteStore {
 
     fn download(url: &str, endpoint: Endpoint, lid: Option<i16>) -> Result<Value, crate::Error> {
         let client = reqwest::blocking::Client::builder()
-            .user_agent(concat!(
-                "israel-weather-rs/",
-                env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/barakplasma/israel-weather-rs)"
-            ))
+            .user_agent(crate::USER_AGENT)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
