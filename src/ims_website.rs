@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -13,6 +14,20 @@ use weather_api::ims_website::{
     SeaRegionsResponse, WarningDays, WarningMetadataResponse, WarningsResponse,
     WeatherCodesResponse, WindDirectionsResponse,
 };
+
+/// Short timeouts and no redirects: this is on the request path of the native routes.
+fn client() -> Result<reqwest::blocking::Client, crate::Error> {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let built = crate::http::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    Ok(CLIENT.get_or_init(|| built).clone())
+}
 
 const MAX_BODY: u64 = 16 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -245,13 +260,7 @@ impl WebsiteStore {
     }
 
     fn download(url: &str, endpoint: Endpoint, lid: Option<i16>) -> Result<Value, crate::Error> {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent(crate::USER_AGENT)
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        let response = client.get(url).send()?.error_for_status()?;
+        let response = client()?.get(url).send()?.error_for_status()?;
         let mut bytes = Vec::new();
         response.take(MAX_BODY + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_BODY {
