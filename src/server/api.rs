@@ -129,6 +129,7 @@ pub async fn extras(
         .await;
     Ok(Json(ims::Extras {
         current_analysis,
+        observation: state.observations.nearest(lat, lon, now),
         location: place(resolved.location),
         distance_km: round(resolved.distance_km.unwrap_or(0.0), 1),
         warnings: snap

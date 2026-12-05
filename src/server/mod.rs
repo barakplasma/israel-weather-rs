@@ -148,6 +148,7 @@ pub struct AppState {
     clock: Clock,
     stats: Arc<stats::Stats>,
     website: ims_website::WebsiteCache,
+    observations: Arc<crate::observations::ObservationStore>,
     /// Page loads refresh the forecast when the last attempt is older than this
     /// (`Duration::zero()` disables that).
     max_age: chrono::Duration,
@@ -168,6 +169,11 @@ impl AppState {
             stats: Arc::new(stats::Stats::new(clock())),
             clock,
             website: ims_website::WebsiteCache::new(true, true),
+            observations: Arc::new(crate::observations::ObservationStore::new(
+                crate::cache_dir(),
+                "https://ims.gov.il/en",
+                true,
+            )),
             max_age: chrono::Duration::zero(),
             refresh_opts: RefreshOptions {
                 offline: true,
@@ -751,6 +757,24 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
     let schedule = parse_schedule(&opts.schedule)?;
     let mut state = AppState::new(&opts.schedule, Arc::new(Utc::now));
     state.website = ims_website::WebsiteCache::new(opts.refresh.offline, opts.refresh.ims_json);
+    state.observations = Arc::new(crate::observations::ObservationStore::new(
+        crate::cache_dir(),
+        &crate::non_empty_env("WEATHER_IMS_BASE_URL")
+            .unwrap_or_else(|| "https://ims.gov.il/en".into()),
+        opts.refresh.offline,
+    ));
+    let observations = state.observations.clone();
+    tokio::spawn(async move {
+        loop {
+            let store = observations.clone();
+            match tokio::task::spawn_blocking(move || store.refresh()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => warn!(%error, "IMS station observation refresh failed"),
+                Err(error) => warn!(%error, "IMS observation worker failed"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        }
+    });
     state.max_age = chrono::Duration::minutes(opts.max_age_minutes.into());
     state.refresh_opts = opts.refresh;
 

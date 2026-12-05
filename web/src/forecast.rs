@@ -6,7 +6,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use weather_api::geocoding::{Place, SearchResponse};
-use weather_api::ims::Extras;
+use weather_api::ims::{Extras, NearbyObservation};
 use weather_api::openmeteo::Forecast;
 use weather_api::status::Freshness;
 
@@ -121,26 +121,40 @@ pub fn ForecastPage() -> impl IntoView {
     // The first answer (or failure) is quick; forecasts wait for it so they load once, with
     // the data version in the URL.
     let checked = RwSignal::new(false);
-    spawn_local(async move {
-        for _ in 0..8 {
-            let Ok(f) = post_json::<Freshness>("/api/refresh").await else {
-                break;
-            };
-            let refreshing = f.refreshing;
-            freshness.set(Some(f));
-            checked.set(true);
-            if !refreshing {
-                break;
+    let revalidate = move || {
+        spawn_local(async move {
+            for _ in 0..8 {
+                let Ok(f) = post_json::<Freshness>("/api/refresh").await else {
+                    break;
+                };
+                let refreshing = f.refreshing;
+                freshness.set(Some(f));
+                checked.set(true);
+                if !refreshing {
+                    break;
+                }
+                sleep_ms(4000).await;
             }
-            sleep_ms(4000).await;
-        }
-        checked.set(true);
-    });
+            checked.set(true);
+        });
+    };
+    revalidate();
     // `v` changes whenever the server's data does, so a CDN or browser copy of the previous
     // version is never reused after a refresh (and reloads happen by themselves).
     let version = move || freshness.get().map_or(0, |f| f.fetched_at.timestamp());
 
+    // Reload every 5 minutes (observations, warnings and current analysis move faster than the
+    // forecast), asking the server to refresh first if it is stale.
+    let tick = RwSignal::new(0u32);
+    let _ = set_interval_with_handle(
+        move || {
+            tick.update(|t| *t = t.wrapping_add(1));
+            revalidate();
+        },
+        std::time::Duration::from_secs(300),
+    );
     let forecast = LocalResource::new(move || {
+        tick.get();
         let p = place.get().filter(|_| checked.get());
         let v = version();
         async move {
@@ -150,6 +164,7 @@ pub fn ForecastPage() -> impl IntoView {
         }
     });
     let extras = LocalResource::new(move || {
+        tick.get();
         let p = place.get().filter(|_| checked.get());
         let v = version();
         async move {
@@ -250,9 +265,13 @@ pub fn ForecastPage() -> impl IntoView {
                     Ok(f) => {
                         let m = Model::new(&f, js_sys::Date::now());
                         let name = place.get_untracked().map(|p| p.name).unwrap_or_default();
-                        let country = extras.get().flatten().and_then(|e| e.country_forecast);
+                        let extra = extras.get().flatten().filter(|e| {
+                            place.get_untracked().is_some_and(|p| p.id == e.location.id)
+                        });
+                        let country = extra.as_ref().and_then(|e| e.country_forecast.as_ref()).map(|c| c.description.clone());
+                        let observation = extra.and_then(|e| e.observation);
                         view! {
-                            <Now model=m.clone() name=name country=country.map(|c| c.description) width=width.into()/>
+                            <Now model=m.clone() name=name country=country observation=observation width=width.into()/>
                             <Week model=m/>
                         }
                         .into_any()
@@ -287,30 +306,76 @@ fn Warnings(extras: Extras) -> impl IntoView {
 }
 
 #[component]
-fn Now(model: Model, name: String, country: Option<String>, width: Signal<f64>) -> impl IntoView {
+fn Now(
+    model: Model,
+    name: String,
+    country: Option<String>,
+    observation: Option<NearbyObservation>,
+    width: Signal<f64>,
+) -> impl IntoView {
     let Some(cur) = model.hours.first().cloned() else {
         return view! { <div class="card">"No forecast for the coming hours."</div> }.into_any();
     };
-    let summary = format!(
-        "{}. {}",
+    // The browser may have a cached response, so enforce freshness again before using it.
+    let now = chrono::DateTime::from_timestamp_millis(js_sys::Date::now() as i64);
+    let observation = observation.filter(|o| now.is_some_and(|t| o.is_fresh(t)));
+    let rain_observed = observation
+        .as_ref()
+        .is_some_and(NearbyObservation::rain_observed);
+    let (code, ims) = if rain_observed {
+        (63, None)
+    } else {
+        (cur.code, cur.ims)
+    };
+    let prediction = format!(
+        "Forecast: {}. {}",
         label(cur.code, cur.ims),
         rain_summary(&model.hours, model.now)
     );
+    let summary = if rain_observed {
+        format!("Rain observed nearby. {prediction}")
+    } else {
+        prediction
+    };
+    let observed_temp = observation.as_ref().and_then(|o| o.station.temperature_c);
+    let temperature = observed_temp.unwrap_or(cur.temperature);
+    let observed_details = observation.map(|o| {
+        let age = now.map_or(0, |t| (t - o.station.observed_at).num_minutes());
+        let rain = o.station.rain_mm_10min.map_or_else(
+            || "rain unavailable".to_string(),
+            |mm| format!("{mm:.1} mm / 10 min"),
+        );
+        let mut details = format!(
+            "IMS station: {} · {:.1} km away · {} min ago · {}",
+            o.station.station_name, o.distance_km, age, rain
+        );
+        if let Some(wind) = o.station.wind_kmh {
+            details.push_str(&format!(" · Wind {wind:.0} km/h"));
+        }
+        if let Some(humidity) = o.station.relative_humidity_pct {
+            details.push_str(&format!(" · Humidity {humidity:.0}%"));
+        }
+        details
+    });
     let strip: Vec<_> = model.hours.iter().take(24).cloned().collect();
     view! {
         <section class="card now">
             <div class="muted">{name}</div>
             <div class="now-row">
-                <Icon code=cur.code ims=cur.ims is_day=cur.is_day size=72/>
-                <div class="temp">{format!("{:.0}°", cur.temperature)}</div>
+                <Icon code=code ims=ims is_day=cur.is_day size=72/>
+                <div>
+                    <div class="temp">{format!("{temperature:.0}°")}</div>
+                    <div class="muted">{if observed_temp.is_some() { "Measured nearby" } else { "Forecast" }}</div>
+                </div>
                 <div>
                     <div class="summary">{summary}</div>
                     <div class="muted facts">
-                        {format!("Feels {:.0}° · Wind {:.0} km/h · Humidity {:.0}%", cur.feels_like, cur.wind, cur.humidity)}
+                        {format!("Forecast: feels {:.0}° · Wind {:.0} km/h · Humidity {:.0}%", cur.feels_like, cur.wind, cur.humidity)}
                         {cur.uv.filter(|u| *u > 0.0).map(|u| format!(" · UV {u:.0}"))}
                     </div>
                 </div>
             </div>
+            {observed_details.map(|s| view! { <p class="muted facts">{s}</p> })}
             <div class="timeline"><Strip hours=strip width=width/></div>
             {country.map(|c| view! { <p class="muted country">{format!("IMS: {c}")}</p> })}
         </section>

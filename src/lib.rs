@@ -16,6 +16,7 @@ mod http;
 pub mod ims_json;
 pub mod ims_structs;
 pub mod ims_website;
+pub mod observations;
 #[cfg(feature = "server")]
 pub mod server;
 
