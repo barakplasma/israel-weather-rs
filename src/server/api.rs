@@ -122,6 +122,12 @@ pub async fn extras(
     let snap = state.require_snapshot()?;
     let resolved = resolve(&snap, LocationQuery::Coords(lat, lon))?;
     let now = state.now();
+    // On demand only: IMS is contacted when someone asks, at most once per the store's
+    // 5-minute throttle (failed attempts count). Errors fall back to the cached sample.
+    let store = state.observations.clone();
+    if let Ok(Err(error)) = tokio::task::spawn_blocking(move || store.refresh()).await {
+        tracing::warn!(%error, "IMS station observation refresh failed");
+    }
     let today = now.with_timezone(&chrono_tz::Asia::Jerusalem).date_naive();
     let current_analysis = state
         .website

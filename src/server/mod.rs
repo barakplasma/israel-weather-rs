@@ -667,7 +667,6 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
         .unwrap_or_else(|e| e.into_inner()) = Some(now);
     let started = std::time::Instant::now();
     let span = tracing::Span::current();
-    let observations = state.observations.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _entered = span.entered();
         let xml = tracing::info_span!("fetch forecast xml", otel.kind = "client")
@@ -682,12 +681,6 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
         } else {
             Extras::default()
         };
-        // Runs under refresh_lock and the upstream gate, so station
-        // observations never reach IMS outside the shared floor/backoff.
-        sources.push(SourceResult {
-            name: "station observations".into(),
-            error: observations.refresh().err().map(|e| e.to_string()),
-        });
         (xml, extras, sources)
     })
     .await;
