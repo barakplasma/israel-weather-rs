@@ -41,7 +41,8 @@ weather-api = { path = "crates/weather-api" }
 hyper = { version = "1.11.1", features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1.21", features = ["server", "server-graceful", "service", "http1", "tokio"], optional = true }
 # One reqwest for everything (cached-path, OTLP, Sentry). native-tls (OpenSSL) rather than
-# 0.13's default rustls-platform-verifier, which panics on Android outside an app.
+# 0.13's default rustls-platform-verifier, which panics on Android outside an app (checked on
+# an emulator by .github/workflows/android-tls-check.yml: native-tls gets a 200, rustls panics).
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "gzip", "native-tls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde-xml-rs = "0.8.2"

@@ -1,0 +1,18 @@
+# Throwaway probe: does a reqwest TLS backend make an HTTPS request from a plain
+# executable on Android (no app, no JVM)? Built twice by .github/workflows/android-tls-check.yml.
+[package]
+name = "tls-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+native = ["reqwest/native-tls", "dep:openssl"]
+# reqwest 0.13's rustls uses rustls-platform-verifier, which needs a JVM on Android.
+rustls = ["reqwest/rustls"]
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking"] }
+openssl = { version = "0.10", features = ["vendored"], optional = true }

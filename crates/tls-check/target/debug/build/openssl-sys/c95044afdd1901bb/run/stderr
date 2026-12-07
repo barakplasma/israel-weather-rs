@@ -1,0 +1,36 @@
+DEBUG: all keys: APPLINKDIR, BINDIR, CMAKECONFIGDIR, COMMENT, ENGINESDIR, INCLUDEDIR, LDLIBS, LIBDIR, MODULESDIR, PKGCONFIGDIR, PREFIX, VERSION, libdir
+DEBUG: LIBDIR = lib, libdir = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib => LIBDIR = lib
+No value given for COMMENT
+DEBUG: PREFIX = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install => PREFIX = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install
+DEBUG: libdir = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib => libdir = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib
+DEBUG: all keys: DEBUG: BINDIR = bin => APPLINKDIR, BINDIR, CMAKECONFIGDIR, COMMENT, ENGINESDIR, INCLUDEDIR, LDLIBS, LIBDIR, MODULESDIR, PKGCONFIGDIR, PREFIX, VERSION, libdir
+BINDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/bin, BINDIR_REL_PREFIX = bin
+DEBUG: LIBDIR = lib => LIBDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib, LIBDIR_REL_PREFIX = lib
+DEBUG: INCLUDEDIR = include => INCLUDEDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/include, INCLUDEDIR_REL_PREFIX = include
+DEBUG: APPLINKDIR = include/openssl => APPLINKDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/include/openssl, APPLINKDIR_REL_PREFIX = include/openssl
+DEBUG: ENGINESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/engines-3 => Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 55.
+DEBUG: LIBDIR = , libdir =  => Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 57.
+LIBDIR = 
+No value given for CMAKECONFIGDIR
+No value given for PKGCONFIGDIR
+No value given for libdir
+DEBUG: PREFIX = . => ENGINESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/engines-3, ENGINESDIR_REL_LIBDIR = engines-3
+DEBUG: MODULESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/ossl-modules => PREFIX = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src
+Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 72.
+DEBUG: libdir =  => Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 75.
+libdir = 
+DEBUG: BINDIR = apps => MODULESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/ossl-modules, MODULESDIR_REL_LIBDIR = ossl-modules
+DEBUG: PKGCONFIGDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/pkgconfig => BINDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/apps, BINDIR_REL_PREFIX = apps
+DEBUG: LIBDIR = Use of uninitialized value in print at util/mkinstallvars.pl line 91.
+ => Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 108.
+LIBDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src, LIBDIR_REL_PREFIX = 
+PKGCONFIGDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/pkgconfig, PKGCONFIGDIR_REL_LIBDIR = pkgconfig
+DEBUG: INCLUDEDIR = [ include, ./include ]DEBUG: CMAKECONFIGDIR =  => /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/cmake/OpenSSL => INCLUDEDIR = [ /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/include, /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/include ], INCLUDEDIR_REL_PREFIX = [ include, ./include ]
+DEBUG: APPLINKDIR = ms => CMAKECONFIGDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/install/lib/cmake/OpenSSL, CMAKECONFIGDIR_REL_LIBDIR = cmake/OpenSSLAPPLINKDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/ms, APPLINKDIR_REL_PREFIX = ms
+
+DEBUG: ENGINESDIR = engines => ENGINESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/engines, ENGINESDIR_REL_LIBDIR = engines
+DEBUG: MODULESDIR = providers => Use of uninitialized value in concatenation (.) or string at util/mkinstallvars.pl line 137.
+MODULESDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src/providers, MODULESDIR_REL_LIBDIR = providers
+DEBUG: PKGCONFIGDIR = . => PKGCONFIGDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src, PKGCONFIGDIR_REL_LIBDIR = .
+DEBUG: CMAKECONFIGDIR = . => CMAKECONFIGDIR = /home/user/israel-weather-rs/crates/tls-check/target/debug/build/openssl-sys/c95044afdd1901bb/out/openssl-build/build/src, CMAKECONFIGDIR_REL_LIBDIR = .
+Use of uninitialized value in join or string at util/mkinstallvars.pl line 157.

@@ -1,0 +1,76 @@
+# Builds crates/tls-check for Android with each reqwest TLS backend and runs both on an
+# emulator from `adb shell` (no app, no JVM). Results are in the job log and summary; the
+# aarch64 binaries are uploaded for a real device.
+name: android-tls-check
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['crates/tls-check/**', '.github/workflows/android-tls-check.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        target: aarch64-linux-android,x86_64-linux-android
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-ndk
+    - name: Build both TLS backends (aarch64 for devices, x86_64 for the emulator)
+      run: |
+        export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+        cd crates/tls-check
+        mkdir -p arm64
+        for f in native rustls; do
+          cargo ndk --target aarch64-linux-android --platform 24 build --release --features $f
+          cp target/aarch64-linux-android/release/tls-check arm64/tls-check-$f
+        done
+        for f in native rustls; do
+          cargo ndk --target x86_64-linux-android --platform 24 build --release --features $f
+          cp target/x86_64-linux-android/release/tls-check target/tls-check-$f
+        done
+    - uses: actions/upload-artifact@v7
+      with:
+        name: tls-check-aarch64-linux-android
+        path: crates/tls-check/arm64/tls-check-*
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Run on an Android emulator
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        script: bash crates/tls-check/run-on-emulator.sh
+  # The Pixel's built-in Terminal is a Debian aarch64 VM, not Android userland: it needs a
+  # plain Linux binary. Static musl runs on any distro; run it here on a native arm64 runner
+  # before handing it over.
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        target: aarch64-unknown-linux-musl
+    - run: sudo apt-get update && sudo apt-get install -y musl-tools
+    - name: Build and run both TLS backends
+      working-directory: crates/tls-check
+      env:
+        CC_aarch64_unknown_linux_musl: musl-gcc
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+      run: |
+        mkdir -p out
+        for f in native rustls; do
+          cargo build --release --target aarch64-unknown-linux-musl --features $f
+          cp target/aarch64-unknown-linux-musl/release/tls-check out/tls-check-$f
+          ./out/tls-check-$f https://example.com/ | tee -a "$GITHUB_STEP_SUMMARY"
+        done
+    - uses: actions/upload-artifact@v7
+      with:
+        name: tls-check-aarch64-linux-musl
+        path: crates/tls-check/out/tls-check-*
