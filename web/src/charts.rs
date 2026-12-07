@@ -40,6 +40,30 @@ fn details(h: &Hour) -> String {
     )
 }
 
+/// Which chart on the page is being scrubbed (0 = the 24-hour strip, then one per day), so
+/// only that chart shows a cursor and readout.
+#[derive(Clone, Copy)]
+pub struct Active(pub RwSignal<Option<usize>>);
+
+fn active() -> RwSignal<Option<usize>> {
+    use_context::<Active>().map_or_else(|| RwSignal::new(None), |a| a.0)
+}
+
+/// The scrubbed hour, but only while this chart is the active one.
+fn shown(
+    id: usize,
+    active: RwSignal<Option<usize>>,
+    readout: ReadSignal<Option<(f64, Hour)>>,
+) -> Signal<Option<(f64, Hour)>> {
+    Signal::derive(move || {
+        if active.get() == Some(id) {
+            readout.get()
+        } else {
+            None
+        }
+    })
+}
+
 /// Tooltip over a chart for the hour under the pointer.
 #[component]
 fn Readout(hour: Signal<Option<(f64, Hour)>>) -> impl IntoView {
@@ -174,6 +198,8 @@ fn Ticks(items: Vec<(f64, String, bool)>) -> impl IntoView {
 }
 
 fn scrub_handlers(
+    id: usize,
+    active: RwSignal<Option<usize>>,
     pick: impl Fn(f64) -> Option<usize> + Copy + 'static,
     hours: StoredValue<Vec<Hour>>,
     set: WriteSignal<Option<(f64, Hour)>>,
@@ -181,6 +207,9 @@ fn scrub_handlers(
     let move_ = move |ev: PointerEvent| {
         let f = fraction(&ev);
         let picked = pick(f).and_then(|k| hours.with_value(|h| h.get(k).cloned()));
+        if picked.is_some() {
+            active.set(Some(id));
+        }
         set.set(picked.map(|h| (f, h)));
     };
     let leave = move |ev: PointerEvent| {
@@ -195,11 +224,19 @@ fn scrub_handlers(
 /// Next 24 hours as one strip; wet runs show per-hour rain amount bars over a chance band.
 #[component]
 pub fn Strip(hours: Vec<Hour>, width: Signal<f64>) -> impl IntoView {
+    let id = 0;
+    let active = active();
     let n = hours.len().max(1);
     let (readout, set_readout) = signal(None);
     let stored = StoredValue::new(hours.clone());
-    let (on_move, on_leave) =
-        scrub_handlers(move |f| Some((f * n as f64) as usize), stored, set_readout);
+    let (on_move, on_leave) = scrub_handlers(
+        id,
+        active,
+        move |f| Some((f * n as f64) as usize),
+        stored,
+        set_readout,
+    );
+    let readout = shown(id, active, readout);
     let segs = runs(&hours)
         .into_iter()
         .map(|r| {
@@ -243,7 +280,7 @@ pub fn Strip(hours: Vec<Hour>, width: Signal<f64>) -> impl IntoView {
                 let k = (f * n as f64) as usize;
                 view! { <div class="cursor" style=format!("left:{}%", (k as f64 + 0.5) / n as f64 * 100.0)></div> }
             })}
-            <Readout hour=readout.into()/>
+            <Readout hour=readout/>
         </div>
         {move || view! { <Ticks items=ticks(&tick_hours, width.get())/> }}
     }
@@ -251,7 +288,8 @@ pub fn Strip(hours: Vec<Hour>, width: Signal<f64>) -> impl IntoView {
 
 /// One day: thin condition strip, temperature curve on a week-wide scale, rain bars + chance.
 #[component]
-pub fn DayGraph(hours: Vec<Hour>, t_min: f64, t_max: f64, today: bool) -> impl IntoView {
+pub fn DayGraph(id: usize, hours: Vec<Hour>, t_min: f64, t_max: f64, today: bool) -> impl IntoView {
+    let active = active();
     const W: f64 = 720.0;
     const H: f64 = 150.0;
     let slot = |h: &Hour| h.time.hour() as f64 / 24.0;
@@ -301,7 +339,8 @@ pub fn DayGraph(hours: Vec<Hour>, t_min: f64, t_max: f64, today: bool) -> impl I
         let want = (f * 24.0) as u32;
         stored.with_value(|hs| hs.iter().position(|h| h.time.hour() == want))
     };
-    let (on_move, on_leave) = scrub_handlers(pick, stored, set_readout);
+    let (on_move, on_leave) = scrub_handlers(id, active, pick, stored, set_readout);
+    let readout = shown(id, active, readout);
     let cursor = move || {
         readout
             .get()
@@ -335,7 +374,7 @@ pub fn DayGraph(hours: Vec<Hour>, t_min: f64, t_max: f64, today: bool) -> impl I
                 {now_x.map(|nx| view! { <line x1=nx x2=nx y1="0" y2=H stroke="var(--fg)" stroke-dasharray="3 3" opacity=".5" vector-effect="non-scaling-stroke"/> })}
                 {cursor}
             </svg>
-            <Readout hour=readout.into()/>
+            <Readout hour=readout/>
         </div>
         <Ticks items=[0, 6, 12, 18].map(|h| (h as f64 / 24.0, format!("{h:02}"), false)).to_vec()/>
     }
