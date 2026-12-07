@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
   pull_request:
     paths: ['crates/tls-check/**', '.github/workflows/android-tls-check.yml']
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
