@@ -1,0 +1,30 @@
+# Builds crates/tls-check for Android with each reqwest TLS backend. Download the artifact,
+# push both binaries to Termux or `adb shell`, and run them: the rustls one should panic
+# or fail without a JVM, the native one should print OK.
+name: android-tls-check
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['crates/tls-check/**', '.github/workflows/android-tls-check.yml']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        target: aarch64-linux-android
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-ndk
+    - run: |
+        export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+        cd crates/tls-check
+        for f in native rustls; do
+          cargo ndk --target aarch64-linux-android --platform 24 build --release --features $f
+          mv target/aarch64-linux-android/release/tls-check target/tls-check-$f
+        done
+    - uses: actions/upload-artifact@v7
+      with:
+        name: tls-check-aarch64-linux-android
+        path: crates/tls-check/target/tls-check-*
