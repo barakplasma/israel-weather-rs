@@ -12,7 +12,7 @@ use weather_api::status::Freshness;
 
 use crate::charts::{DayGraph, Strip};
 use crate::icons::{Icon, label};
-use crate::model::{Model, query, rain_summary, weekday};
+use crate::model::{Model, query, rain_summary, temp_gradient, weekday};
 use crate::{get_json, post_json};
 
 const PLACE_KEY: &str = "place";
@@ -92,6 +92,7 @@ fn updated_text(t: chrono::DateTime<chrono::Utc>) -> String {
 
 #[component]
 pub fn ForecastPage() -> impl IntoView {
+    provide_context(crate::charts::Active(RwSignal::new(None)));
     let place = RwSignal::new(saved_place());
     let error = RwSignal::new(None::<String>);
     let suggestions = RwSignal::new(Vec::<Place>::new());
@@ -350,7 +351,7 @@ fn Week(model: Model) -> impl IntoView {
                         <span class="name">{name}</span>
                         <span class="range">
                             <span class="lo">{format!("{:.0}°", d.min)}</span>
-                            <span class="track"><i style=format!("left:{left}%;width:{}%", right - left)></i></span>
+                            <span class="track"><i style=format!("left:{left}%;width:{}%;background:{}", right - left, temp_gradient(&d.hours, d.min, d.max))></i></span>
                             <span>{format!("{:.0}°", d.max)}</span>
                         </span>
                         <span class="rain" class:wet=wet title=title.clone() aria-label=title>
@@ -359,7 +360,7 @@ fn Week(model: Model) -> impl IntoView {
                         </span>
                     </summary>
                     <div class="daybox">
-                        <DayGraph hours=d.hours t_min=t_min t_max=t_max today=is_today/>
+                        <DayGraph id=i + 1 hours=d.hours t_min=t_min t_max=t_max today=is_today/>
                     </div>
                 </details>
             }
