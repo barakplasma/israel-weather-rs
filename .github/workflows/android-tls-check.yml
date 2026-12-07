@@ -47,3 +47,30 @@ jobs:
         api-level: 34
         arch: x86_64
         script: bash crates/tls-check/run-on-emulator.sh
+  # The Pixel's built-in Terminal is a Debian aarch64 VM, not Android userland: it needs a
+  # plain Linux binary. Static musl runs on any distro; run it here on a native arm64 runner
+  # before handing it over.
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        target: aarch64-unknown-linux-musl
+    - run: sudo apt-get update && sudo apt-get install -y musl-tools
+    - name: Build and run both TLS backends
+      working-directory: crates/tls-check
+      env:
+        CC_aarch64_unknown_linux_musl: musl-gcc
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+      run: |
+        mkdir -p out
+        for f in native rustls; do
+          cargo build --release --target aarch64-unknown-linux-musl --features $f
+          cp target/aarch64-unknown-linux-musl/release/tls-check out/tls-check-$f
+          ./out/tls-check-$f https://example.com/ | tee -a "$GITHUB_STEP_SUMMARY"
+        done
+    - uses: actions/upload-artifact@v7
+      with:
+        name: tls-check-aarch64-linux-musl
+        path: crates/tls-check/out/tls-check-*
