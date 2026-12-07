@@ -266,6 +266,38 @@ pub fn hh(t: NaiveDateTime) -> String {
     t.format("%H:%M").to_string()
 }
 
+/// CSS gradient for a day's temperature bar, which spans `min..max`. Colour follows the
+/// temperature itself (cool at 5°, warm at 35°, so a given temperature looks the same on
+/// every day); opacity follows how many of the day's hours fall in that degree.
+pub fn temp_gradient(hours: &[Hour], min: f64, max: f64) -> String {
+    let degree = |t: f64| t.floor() as i32;
+    let (first, last) = (degree(min), degree(max).max(degree(min)));
+    let mut counts = vec![0usize; (last - first + 1) as usize];
+    for h in hours {
+        counts[(degree(h.temperature).clamp(first, last) - first) as usize] += 1;
+    }
+    let peak = counts.iter().copied().max().unwrap_or(0).max(1) as f64;
+    let span = max - min;
+    let mut stops: Vec<String> = counts
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| {
+            let t = (first + i as i32) as f64 + 0.5;
+            let at = if span > 0.0 { ((t - min) / span * 100.0).clamp(0.0, 100.0) } else { 50.0 };
+            let warm = ((t - 5.0) / 30.0).clamp(0.0, 1.0) * 100.0;
+            // Floor the opacity so degrees with no hours still read as part of the range.
+            let alpha = 25.0 + 75.0 * n as f64 / peak;
+            format!(
+                "color-mix(in srgb, color-mix(in oklab, var(--warm) {warm:.0}%, var(--cool)) {alpha:.0}%, transparent) {at:.0}%"
+            )
+        })
+        .collect();
+    if stops.len() == 1 {
+        stops.push(stops[0].clone()); // a gradient needs two stops
+    }
+    format!("linear-gradient(90deg, {})", stops.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,6 +316,43 @@ mod tests {
               "precipitation_probability_max":[60,null]}}"#,
         )
         .unwrap()
+    }
+
+    fn at(temperature: f64) -> Hour {
+        Hour {
+            time: NaiveDateTime::parse_from_str("2026-10-28T21:00", "%Y-%m-%dT%H:%M").unwrap(),
+            temperature,
+            feels_like: temperature,
+            precipitation: 0.0,
+            chance: None,
+            code: 0,
+            ims: None,
+            wind: 0.0,
+            gust: None,
+            humidity: 50.0,
+            uv: None,
+            is_day: false,
+        }
+    }
+
+    #[test]
+    fn temp_gradient_is_opaque_where_the_day_spends_its_time() {
+        // Three hours at 15°, one at 17.8°: 15..=17 are three degrees.
+        let hours: Vec<Hour> = [15.2, 15.6, 15.9, 17.8].into_iter().map(at).collect();
+        let g = temp_gradient(&hours, 15.0, 17.8);
+        assert_eq!(g.matches("transparent").count(), 3);
+        // Most-visited degree is fully opaque; the empty one keeps the 25% floor.
+        assert!(g.contains(" 100%, transparent) "));
+        assert!(g.contains(" 25%, transparent) "));
+        // Colour comes from the temperature, not the day: 15° is cooler than 17°.
+        assert!(g.contains("var(--warm) 35%"));
+        assert!(g.contains("var(--warm) 42%"));
+    }
+
+    #[test]
+    fn temp_gradient_for_a_flat_day_has_two_stops() {
+        let g = temp_gradient(&[at(20.0), at(20.4)], 20.0, 20.4);
+        assert_eq!(g.matches("color-mix(in srgb").count(), 2);
     }
 
     #[test]
