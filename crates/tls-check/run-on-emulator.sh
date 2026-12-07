@@ -6,8 +6,14 @@ set -u
 dir=crates/tls-check/target
 adb push "$dir/tls-check-native" "$dir/tls-check-rustls" /data/local/tmp/ >/dev/null
 adb shell chmod +x /data/local/tmp/tls-check-native /data/local/tmp/tls-check-rustls
+# A neutral host: ims.gov.il may refuse non-Israeli addresses, which is not a TLS question.
+url=${TLS_CHECK_URL:-https://example.com/}
 for f in native rustls; do
-  adb shell "/data/local/tmp/tls-check-$f https://ims.gov.il/ 2>&1; echo exit=\$?" | tee "result-$f.txt"
+  for try in 1 2 3 4 5; do  # the emulator's DNS can lag behind boot
+    adb shell "/data/local/tmp/tls-check-$f $url 2>&1; echo exit=\$?" | tee "result-$f.txt"
+    grep -q 'dns error' "result-$f.txt" || break
+    sleep 10
+  done
 done
 {
   echo "### Android emulator: HTTPS from a bare executable"
