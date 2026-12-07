@@ -667,6 +667,7 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
         .unwrap_or_else(|e| e.into_inner()) = Some(now);
     let started = std::time::Instant::now();
     let span = tracing::Span::current();
+    let observations = state.observations.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _entered = span.entered();
         let xml = tracing::info_span!("fetch forecast xml", otel.kind = "client")
@@ -681,6 +682,12 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
         } else {
             Extras::default()
         };
+        // Runs under refresh_lock and the upstream gate, so station
+        // observations never reach IMS outside the shared floor/backoff.
+        sources.push(SourceResult {
+            name: "station observations".into(),
+            error: observations.refresh().err().map(|e| e.to_string()),
+        });
         (xml, extras, sources)
     })
     .await;
@@ -779,18 +786,6 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
             .unwrap_or_else(|| "https://ims.gov.il/en".into()),
         opts.refresh.offline,
     ));
-    let observations = state.observations.clone();
-    tokio::spawn(async move {
-        loop {
-            let store = observations.clone();
-            match tokio::task::spawn_blocking(move || store.refresh()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => warn!(%error, "IMS station observation refresh failed"),
-                Err(error) => warn!(%error, "IMS observation worker failed"),
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-        }
-    });
     state.max_age = chrono::Duration::minutes(opts.max_age_minutes.into());
     state.refresh_opts = opts.refresh;
 
