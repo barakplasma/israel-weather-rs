@@ -43,6 +43,7 @@ pub struct Client {
     store: WebsiteStore,
     xml: Mutex<Option<Arc<LocationForecasts>>>,
     failures: Mutex<HashMap<String, Instant>>,
+    observations: crate::observations::ObservationStore,
 }
 
 impl Client {
@@ -57,6 +58,11 @@ impl Client {
                 offline: config.offline,
                 ttl_override: config.cache_expiration_in_sec.map(Duration::from_secs),
             },
+            observations: crate::observations::ObservationStore::new(
+                config.cache_dir.clone(),
+                &config.ims_base_url,
+                config.offline,
+            ),
             config,
             xml: Mutex::default(),
             failures: Mutex::default(),
@@ -132,6 +138,18 @@ impl Client {
             "fetched_at": DateTime::<Utc>::from(entry.fetched),
             "stale": stale,
         }))
+    }
+
+    /// Latest eligible real station measurement, separately from current_analysis (forecast).
+    pub fn current_observation(
+        &self,
+        latitude: f64,
+        longitude: f64,
+    ) -> Option<weather_api::ims::NearbyObservation> {
+        if let Err(error) = self.observations.refresh() {
+            tracing::warn!(%error, "IMS observations refresh failed; using fresh cached data");
+        }
+        self.observations.nearest(latitude, longitude, Utc::now())
     }
 
     /// Same XML expansion and native hourly overlay as the server, with XML-only fallback.
