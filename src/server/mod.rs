@@ -11,6 +11,7 @@ pub mod codes;
 pub mod error_reporting;
 mod ims_website;
 mod metno;
+pub mod notify;
 mod openapi;
 mod openmeteo;
 mod stats;
@@ -766,6 +767,8 @@ pub struct ServeOptions {
     pub refresh: RefreshOptions,
     /// Minutes; a page load refreshes if the last refresh is older. 0 disables.
     pub max_age_minutes: u32,
+    /// Rain alerts, if configured.
+    pub notify: Option<notify::NotifyOptions>,
 }
 
 /// Run the server until SIGINT/SIGTERM.
@@ -787,6 +790,9 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
         warn!("no forecast available yet; serving 503 until the next successful refresh");
     }
     tokio::spawn(run_scheduler(state.clone(), schedule, opts.refresh));
+    if let Some(n) = opts.notify {
+        tokio::spawn(notify::run(state.clone(), n));
+    }
 
     let listener = tokio::net::TcpListener::bind(opts.listen).await?;
     eprintln!(

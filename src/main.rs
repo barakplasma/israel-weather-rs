@@ -67,6 +67,23 @@ struct ServeArgs {
     /// The XML forecast is always fetched and used as the fallback
     #[arg(long, env = "WEATHER_IMS_JSON", default_value_t = true, action = clap::ArgAction::Set)]
     ims_json: bool,
+
+    /// Send a rain alert to this URL (ntfy format: text body, Title/Tags/Priority headers),
+    /// e.g. https://ntfy.sh/my-topic. Unset: no alerts
+    #[arg(long, env = "WEATHER_NOTIFY_URL")]
+    notify_url: Option<String>,
+
+    /// Location to alert about (same names as --location)
+    #[arg(
+        long,
+        env = "WEATHER_NOTIFY_LOCATION",
+        default_value = "Tel Aviv Coast"
+    )]
+    notify_location: String,
+
+    /// Alert this many minutes before the rain starts
+    #[arg(long, env = "WEATHER_NOTIFY_LEAD_MINUTES", default_value_t = 60)]
+    notify_lead_minutes: u32,
 }
 
 #[cfg(feature = "server")]
@@ -88,6 +105,13 @@ fn serve(args: ServeArgs, offline: bool) -> Result<(), Box<dyn std::error::Error
                     ims_json: args.ims_json,
                 },
                 max_age_minutes: args.max_age_minutes,
+                notify: args.notify_url.map(|url| {
+                    israel_weather_rs::server::notify::NotifyOptions {
+                        url,
+                        location: args.notify_location,
+                        lead: chrono::Duration::minutes(args.notify_lead_minutes.into()),
+                    }
+                }),
             },
         ));
     // Flush error reports first (2 s cap), then the OTel exporters.
