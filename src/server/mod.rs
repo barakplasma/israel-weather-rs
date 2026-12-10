@@ -669,14 +669,14 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
     let span = tracing::Span::current();
     let result = tokio::task::spawn_blocking(move || {
         let _entered = span.entered();
-        let xml = tracing::info_span!("fetch forecast xml", otel.kind = "client")
+        let xml = tracing::info_span!("fetch forecast xml", sentry.op = "http.client")
             .in_scope(|| crate::get_israeli_weather_forecast(opts.offline));
         let mut sources = vec![SourceResult {
             name: "forecast xml".into(),
             error: xml.as_ref().err().map(ToString::to_string),
         }];
         let extras = if opts.ims_json {
-            tracing::info_span!("fetch ims json", otel.kind = "client")
+            tracing::info_span!("fetch ims json", sentry.op = "http.client")
                 .in_scope(|| fetch_extras(opts.offline, prev_extras, now, &mut sources))
         } else {
             Extras::default()
@@ -700,11 +700,9 @@ async fn refresh_inner(state: &AppState, opts: RefreshOptions) {
             let locations = data.location.len();
             let hourly_json = extras.full.is_some();
             state.set_snapshot(Snapshot::with_extras(data, now, extras));
-            telemetry::record_refresh(true, locations);
             info!(locations, hourly_json, "forecast refreshed");
         }
         Ok((Err(e), extras)) => {
-            telemetry::record_refresh(false, 0);
             warn!("forecast xml refresh failed, keeping previous data: {e}");
             if let Some(prev) = prev {
                 state.set_snapshot(Snapshot::with_extras(
