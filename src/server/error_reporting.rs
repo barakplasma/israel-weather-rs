@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use sentry::protocol::Event;
 use sentry::{ClientInitGuard, ClientOptions};
-use tracing_subscriber::Layer as _;
 use sentry_tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer};
+use tracing_subscriber::Layer as _;
 use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::registry::LookupSpan;
 
