@@ -1,7 +1,8 @@
 //! Error reports to a Sentry-compatible tracker (Rustrak) through the `sentry` SDK.
 //!
 //! Enabled only when `SENTRY_DSN` is set (an `http://` DSN is fine); otherwise nothing is
-//! created. Panics and `tracing::error!` events are reported; warnings are not. Query strings
+//! created. Panics and `tracing::error!` events are reported; warnings and info become
+//! breadcrumbs, and spans become transactions (`SENTRY_TRACES_SAMPLE_RATE`). Query strings
 //! and credentials are scrubbed before anything leaves the process. A tracker that is down
 //! costs at most the 2 s flush at shutdown: sending happens on the SDK's own thread.
 
@@ -12,7 +13,8 @@ use std::time::Duration;
 use sentry::protocol::Event;
 use sentry::{ClientInitGuard, ClientOptions};
 use tracing_subscriber::Layer as _;
-use tracing_subscriber::filter::LevelFilter;
+use sentry_tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer};
+use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::registry::LookupSpan;
 
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -39,6 +41,12 @@ pub fn init() -> Option<ClientInitGuard> {
     options.environment = Some(Cow::Owned(environment()));
     options.send_default_pii = false;
     options.shutdown_timeout = FLUSH_TIMEOUT;
+    options = options.traces_sample_rate(
+        crate::non_empty_env("SENTRY_TRACES_SAMPLE_RATE")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|r| (0.0..=1.0).contains(r))
+            .unwrap_or(0.0),
+    );
     options.before_send = Some(Arc::new(|event| Some(scrub(event))));
     Some(sentry::init(options))
 }
@@ -56,12 +64,23 @@ fn environment() -> String {
         .unwrap_or_else(|| "homelab".into())
 }
 
-/// Turns `tracing::error!` into events; warnings and below are not reported.
+/// `tracing::error!` becomes an event, warn/info a breadcrumb, spans become transactions.
+/// The exporters' and HTTP stack's own logs are kept out: a failing OTLP export would
+/// otherwise report itself to the tracker on every retry.
 pub fn layer<S>() -> impl tracing_subscriber::Layer<S>
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
 {
-    sentry_tracing::ErrorLayer::new().with_filter(LevelFilter::ERROR)
+    let own_noise = filter_fn(|m| {
+        !["opentelemetry", "hyper", "reqwest", "h2", "tower"]
+            .iter()
+            .any(|p| m.target().starts_with(p))
+    });
+    SpanLayer::new()
+        .with_filter(LevelFilter::INFO)
+        .and_then(BreadcrumbLayer::new().with_filter(LevelFilter::INFO))
+        .and_then(ErrorLayer::new().with_filter(LevelFilter::ERROR))
+        .with_filter(own_noise)
 }
 
 /// Drops URL query strings, cookies and credential headers from an event.
