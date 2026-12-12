@@ -18,7 +18,7 @@ use crate::ims_structs::Location;
 
 const MAX_SEARCH_RESULTS: usize = 100;
 
-fn place(l: &Location) -> Place {
+pub(super) fn place(l: &Location) -> Place {
     let m = &l.location_meta_data;
     Place {
         id: m.location_id.into(),
@@ -59,10 +59,24 @@ pub async fn search(
         )));
     }
     let snap = state.require_snapshot()?;
+    Ok(Json(SearchResponse {
+        results: name_matches(&snap.data.location, &name)
+            .into_iter()
+            .take(count)
+            .map(place)
+            .collect(),
+        generationtime_ms: started.elapsed().as_secs_f64() * 1000.0,
+    }))
+}
+
+/// Locations whose English name contains `name` (case-insensitive): prefix matches first,
+/// then other substring matches, each alphabetical. An empty name matches nothing.
+pub(super) fn name_matches<'a>(locations: &'a [Location], name: &str) -> Vec<&'a Location> {
     let wanted = name.trim().to_lowercase();
-    let mut hits: Vec<(bool, String, &Location)> = snap
-        .data
-        .location
+    if wanted.is_empty() {
+        return vec![];
+    }
+    let mut hits: Vec<(bool, String, &Location)> = locations
         .iter()
         .filter_map(|l| {
             let n = l.location_meta_data.location_name_eng.trim().to_lowercase();
@@ -72,17 +86,7 @@ pub async fn search(
         })
         .collect();
     hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    Ok(Json(SearchResponse {
-        results: if wanted.is_empty() {
-            vec![]
-        } else {
-            hits.into_iter()
-                .take(count)
-                .map(|(_, _, l)| place(l))
-                .collect()
-        },
-        generationtime_ms: started.elapsed().as_secs_f64() * 1000.0,
-    }))
+    hits.into_iter().map(|(_, _, l)| l).collect()
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

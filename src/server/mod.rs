@@ -2,6 +2,7 @@
 //! - an Open-Meteo compatible `/v1/forecast` and geocoding `/v1/search`,
 //! - a MET Norway (api.met.no) compatible `/weatherapi/locationforecast/2.0/{compact,complete}`,
 //! - IMS-only extras at `/api/ims` and server status at `/api/status`,
+//! - an MCP server for AI agents at `/mcp` (see [`mcp`]),
 //! - an embedded web UI at `/`.
 //!
 //! Response types live in the `weather-api` crate, shared with the web UI.
@@ -10,6 +11,7 @@ mod api;
 pub mod codes;
 pub mod error_reporting;
 mod ims_website;
+pub mod mcp;
 mod metno;
 mod openapi;
 mod openmeteo;
@@ -520,8 +522,18 @@ async fn cache_headers(request: axum::extract::Request, next: axum::middleware::
     response
 }
 
+/// All routes, with `/mcp` accepting any `Host`.
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    router_with_mcp(state, Some(mcp::HttpOptions::default()))
+}
+
+/// All routes; `/mcp` only with `mcp` options.
+pub fn router_with_mcp(state: AppState, mcp: Option<mcp::HttpOptions>) -> Router {
+    let routes = match mcp {
+        Some(opts) => Router::new().route_service("/mcp", mcp::http_service(state.clone(), opts)),
+        None => Router::new(),
+    };
+    routes
         .route("/healthz", get(healthz))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/status", get(api::status))
@@ -760,14 +772,21 @@ async fn shutdown_signal() {
 
 pub struct ServeOptions {
     pub listen: SocketAddr,
+    pub data: DataOptions,
+    /// Serve MCP at `/mcp` with these options; `None` leaves it out.
+    pub mcp: Option<mcp::HttpOptions>,
+}
+
+/// How the forecast is kept up to date, for `weather serve` and `weather mcp`.
+pub struct DataOptions {
     pub schedule: String,
     pub refresh: RefreshOptions,
-    /// Minutes; a page load refreshes if the last refresh is older. 0 disables.
+    /// Minutes; a page load or MCP call refreshes if the last refresh is older. 0 disables.
     pub max_age_minutes: u32,
 }
 
-/// Run the server until SIGINT/SIGTERM.
-pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>> {
+/// State wired to IMS as `opts` says, with the refresh schedule checked.
+fn configured_state(opts: &DataOptions) -> Result<(AppState, Schedule), String> {
     let schedule = parse_schedule(&opts.schedule)?;
     let mut state = AppState::new(&opts.schedule, Arc::new(Utc::now));
     state.website = ims_website::WebsiteCache::new(opts.refresh.offline, opts.refresh.ims_json);
@@ -779,20 +798,56 @@ pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>>
     ));
     state.max_age = chrono::Duration::minutes(opts.max_age_minutes.into());
     state.refresh_opts = opts.refresh;
+    Ok((state, schedule))
+}
 
-    refresh(&state, opts.refresh).await;
+/// Run the server until SIGINT/SIGTERM.
+pub async fn serve(opts: ServeOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let (state, schedule) = configured_state(&opts.data)?;
+    let refresh_opts = opts.data.refresh;
+
+    refresh(&state, refresh_opts).await;
     if state.snapshot().is_none() {
         warn!("no forecast available yet; serving 503 until the next successful refresh");
     }
-    tokio::spawn(run_scheduler(state.clone(), schedule, opts.refresh));
+    tokio::spawn(run_scheduler(state.clone(), schedule, refresh_opts));
 
     let listener = tokio::net::TcpListener::bind(opts.listen).await?;
     eprintln!(
         "weather server listening on http://{}",
         listener.local_addr()?
     );
-    serve_http1(listener, router(state)).await;
+    serve_http1(listener, router_with_mcp(state, opts.mcp)).await;
     Ok(())
+}
+
+/// `weather mcp`: the MCP tools over stdin/stdout, with the same scheduled refreshes as
+/// `weather serve`. The first download runs in the background so the client's handshake is
+/// answered at once; tool calls wait for it.
+pub async fn serve_mcp_stdio(opts: DataOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let (state, schedule) = configured_state(&opts)?;
+    let first = {
+        let state = state.clone();
+        let refresh_opts = opts.refresh;
+        tokio::spawn(async move {
+            refresh(&state, refresh_opts).await;
+            run_scheduler(state, schedule, refresh_opts).await;
+        })
+    };
+    // Let the first refresh take the lock (it records the attempt while holding it) before any
+    // tool call can look for a snapshot, so calls wait for it instead of failing.
+    while state
+        .last_attempt
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_none()
+        && !first.is_finished()
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let result = mcp::serve_stdio(state).await;
+    first.abort();
+    result
 }
 
 /// Like `axum::serve`, but with Title-Case response header names. HTTP header names are

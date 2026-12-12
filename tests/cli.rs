@@ -79,3 +79,58 @@ fn invalid_now_is_rejected() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("RFC 3339"));
 }
+
+/// `weather mcp` speaks MCP over stdin/stdout, logging only to stderr.
+#[cfg(feature = "server")]
+#[test]
+fn mcp_over_stdio() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let cache = std::env::temp_dir().join(format!("weather-mcp-test-{}", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weather"))
+        .args(["mcp", "--ims-json", "false", "--max-age-minutes", "0"])
+        .env("WEATHER_URL", fixture())
+        .env("WEATHER_CACHE_DIR", cache)
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("failed to run weather mcp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut call = |message: serde_json::Value| -> Option<serde_json::Value> {
+        writeln!(stdin, "{message}").unwrap();
+        message.get("id")?;
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        Some(serde_json::from_str(&line).expect("stdout should be one JSON-RPC message per line"))
+    };
+
+    let init = call(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                   "clientInfo": {"name": "cli-test", "version": "0"}}
+    }))
+    .unwrap();
+    assert_eq!(init["result"]["serverInfo"]["name"], "israel-weather-rs");
+    call(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let tools =
+        call(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 5);
+
+    let search = call(serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "search_locations", "arguments": {"query": "haifa"}}
+    }))
+    .unwrap();
+    assert_eq!(
+        search["result"]["structuredContent"]["locations"][0]["name"],
+        "Haifa"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

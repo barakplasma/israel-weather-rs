@@ -206,11 +206,40 @@ Server settings (flags or env vars):
 |---|---|---|
 | `--listen` | `WEATHER_LISTEN` | `127.0.0.1:8080` |
 | `--schedule` | `WEATHER_SCHEDULE` | `0 7 * * * *` (hourly at :07, Israel time; 5 or 6 field cron) |
-| `--max-age-minutes` | `WEATHER_MAX_AGE_MINUTES` | `15`. Opening the web page starts a background refresh if the last one is older than this many minutes (stale-while-revalidate); `0` means cron schedule only |
+| `--max-age-minutes` | `WEATHER_MAX_AGE_MINUTES` | `15`. Opening the web page or calling an MCP tool starts a background refresh if the last one is older than this many minutes (stale-while-revalidate); `0` means cron schedule only |
 | `--offline` | | only use cached copies |
 | `--ims-json` | `WEATHER_IMS_JSON` | `true`; `false` = XML only |
+| `--mcp` | `WEATHER_MCP` | `true`: serve MCP at `/mcp`; `false` leaves it out |
+| `--mcp-allowed-hosts` | `WEATHER_MCP_ALLOWED_HOSTS` | empty: any `Host` header. A comma-separated list (for example `weather.example.com,localhost`) rejects other hosts on `/mcp`, to guard against DNS rebinding |
 
 `WEATHER_URL`, `WEATHER_IMS_BASE_URL` (default `https://ims.gov.il/en`), `WEATHER_CACHE_DIR` and `RUST_LOG` (default `info` for the server) apply as well. The server shuts down cleanly on SIGTERM, so it works fine as a Kubernetes Deployment with `/healthz` as its probe.
+
+### MCP server (for AI assistants)
+
+The same build has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server, so an assistant such as Claude can ask for Israeli forecasts directly. It reads the same cached data as the web UI and never calls IMS per tool call. Its tools are all read-only:
+
+| Tool | What it returns |
+|---|---|
+| `search_locations` | IMS forecast locations by name (prefix matches first), or all of them |
+| `get_forecast` | hourly forecast from the current hour (1 to 168 hours), a rain summary and daily summaries, for a location name or coordinates |
+| `get_warnings` | active IMS warnings for a location's region, or for all of Israel |
+| `get_country_forecast` | IMS's written forecast for the whole country |
+| `get_current_conditions` | the latest IMS analysis and nearest station observation for a place |
+
+Two ways to run it:
+
+- **Streamable HTTP** on `weather serve` at `/mcp` (stateless, JSON responses, so it works behind a load balancer, a Kubernetes Service or a Cloudflare Tunnel with any number of replicas). Point a remote MCP client at `https://your-host/mcp`.
+- **stdio** with `weather mcp`, for clients that start the server themselves. It loads the forecast on start and refreshes it on `--schedule`; logs go to stderr.
+
+```json
+{
+  "mcpServers": {
+    "israel-weather": { "command": "weather", "args": ["mcp"] }
+  }
+}
+```
+
+`weather mcp` takes `--schedule`, `--max-age-minutes`, `--ims-json` and `--offline` like `weather serve`.
 
 ### Refreshing and being polite to IMS
 
