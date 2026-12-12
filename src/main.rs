@@ -40,9 +40,13 @@ struct Args {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    /// Run a web server with a web UI plus Open-Meteo and MET Norway compatible APIs
+    /// Run a web server with a web UI, Open-Meteo and MET Norway compatible APIs, and an MCP
+    /// endpoint at /mcp
     #[cfg(feature = "server")]
     Serve(ServeArgs),
+    /// Run an MCP server over stdin/stdout, for MCP clients that start it themselves
+    #[cfg(feature = "server")]
+    Mcp(DataArgs),
 }
 
 #[cfg(feature = "server")]
@@ -52,13 +56,30 @@ struct ServeArgs {
     #[arg(long, env = "WEATHER_LISTEN", default_value = "127.0.0.1:8080")]
     listen: std::net::SocketAddr,
 
+    /// Serve the MCP tools (Streamable HTTP) at /mcp
+    #[arg(long, env = "WEATHER_MCP", default_value_t = true, action = clap::ArgAction::Set)]
+    mcp: bool,
+
+    /// Host header values /mcp accepts, comma-separated (e.g. "weather.example.com"). Empty
+    /// accepts any host: the tools only read public forecast data
+    #[arg(long, env = "WEATHER_MCP_ALLOWED_HOSTS", value_delimiter = ',')]
+    mcp_allowed_hosts: Vec<String>,
+
+    #[command(flatten)]
+    data: DataArgs,
+}
+
+/// How the forecast is kept up to date.
+#[cfg(feature = "server")]
+#[derive(clap::Args, Debug)]
+struct DataArgs {
     /// Cron expression (Israel time) for refreshing the forecast.
     /// 5 fields ("7 * * * *") or 6 with seconds ("0 7 * * * *")
     #[arg(long, env = "WEATHER_SCHEDULE", default_value = israel_weather_rs::server::DEFAULT_SCHEDULE)]
     schedule: String,
 
-    /// A page load starts a background refresh if the last refresh is older than this many
-    /// minutes (the page keeps showing the loaded data meanwhile). 0 turns that off (cron
+    /// A page load or MCP tool call starts a background refresh if the last refresh is older
+    /// than this many minutes (it keeps getting the loaded data meanwhile). 0 turns that off (cron
     /// schedule only)
     #[arg(long, env = "WEATHER_MAX_AGE_MINUTES", default_value_t = 15)]
     max_age_minutes: u32,
@@ -70,29 +91,70 @@ struct ServeArgs {
 }
 
 #[cfg(feature = "server")]
-fn serve(args: ServeArgs, offline: bool) -> Result<(), Box<dyn std::error::Error>> {
+impl DataArgs {
+    fn options(self, offline: bool) -> israel_weather_rs::server::DataOptions {
+        israel_weather_rs::server::DataOptions {
+            schedule: self.schedule,
+            refresh: israel_weather_rs::server::RefreshOptions {
+                offline,
+                ims_json: self.ims_json,
+            },
+            max_age_minutes: self.max_age_minutes,
+        }
+    }
+}
+
+/// Run `server` on a Tokio runtime with logging and error reporting set up.
+#[cfg(feature = "server")]
+fn run_server<F>(schedule: &str, server: F) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: std::future::Future<Output = Result<(), Box<dyn std::error::Error>>>,
+{
     // Validate before starting the runtime so typos fail fast.
-    israel_weather_rs::server::parse_schedule(&args.schedule)?;
+    israel_weather_rs::server::parse_schedule(schedule)?;
     // Before the runtime: the SDK's transport thread must not start inside it.
     let sentry = israel_weather_rs::server::error_reporting::init();
+    // Logs go to stderr, so stdout stays free for `weather mcp`.
     israel_weather_rs::server::telemetry::init("info", sentry.is_some());
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(israel_weather_rs::server::serve(
-            israel_weather_rs::server::ServeOptions {
-                listen: args.listen,
-                schedule: args.schedule,
-                refresh: israel_weather_rs::server::RefreshOptions {
-                    offline,
-                    ims_json: args.ims_json,
-                },
-                max_age_minutes: args.max_age_minutes,
-            },
-        ));
+        .block_on(server);
     // Flush to Rustrak (2 s cap).
     drop(sentry);
     result
+}
+
+#[cfg(feature = "server")]
+fn serve(args: ServeArgs, offline: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let schedule = args.data.schedule.clone();
+    let mcp = args
+        .mcp
+        .then(|| israel_weather_rs::server::mcp::HttpOptions {
+            allowed_hosts: args
+                .mcp_allowed_hosts
+                .into_iter()
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+                .collect(),
+        });
+    run_server(
+        &schedule,
+        israel_weather_rs::server::serve(israel_weather_rs::server::ServeOptions {
+            listen: args.listen,
+            data: args.data.options(offline),
+            mcp,
+        }),
+    )
+}
+
+#[cfg(feature = "server")]
+fn mcp(args: DataArgs, offline: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let schedule = args.schedule.clone();
+    run_server(
+        &schedule,
+        israel_weather_rs::server::serve_mcp_stdio(args.options(offline)),
+    )
 }
 
 fn parse_now(s: &str) -> Result<DateTime<Utc>, String> {
@@ -128,6 +190,8 @@ fn main() -> ExitCode {
     let result = match args.command {
         #[cfg(feature = "server")]
         Some(Command::Serve(serve_args)) => serve(serve_args, args.offline).map(|()| String::new()),
+        #[cfg(feature = "server")]
+        Some(Command::Mcp(data_args)) => mcp(data_args, args.offline).map(|()| String::new()),
         None => {
             israel_weather_rs::init_logging();
             run(args)

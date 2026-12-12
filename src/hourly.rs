@@ -21,6 +21,7 @@ use crate::ims_json::HourlyRow;
 use crate::ims_structs::Forecast;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "server", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     /// Value published by IMS for this hour.
