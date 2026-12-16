@@ -104,7 +104,7 @@ cargo install --path .
 
 ## Python client (optional)
 
-The native `israel_weather` package uses the Rust library without a server. See [Python bindings](docs/python-bindings.md). Wheel artifacts are built by CI; no PyPI release yet.
+The native `israel_weather` package uses the Rust library without a server. See [Python bindings](docs/python-bindings.md). Install it with `pip install israel-weather-rs`. Wheels cover Linux x86_64/aarch64, macOS arm64/x86_64 and Windows x86_64 on Python 3.10+.
 
 ## Web server (optional)
 
