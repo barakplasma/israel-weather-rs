@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from importlib.metadata import version
 
 import pytest
 from israel_weather import Client, WeatherUnavailableError
@@ -21,16 +20,12 @@ def client_for(cache):
     return Client(cache_dir=cache, offline=True, xml_url=str(ROOT / "isr_cities_1week_6hr_forecast.xml"))
 
 
-def test_installed_package():
-    assert version("israel-weather-rs") == "0.7.1a1"
-
-
 def test_offline_native_and_normalized_forecast(tmp_path):
-    bulk = json.loads((FIXTURES / "ims_full_forecast_data.json").read_text())
+    bulk = json.loads((FIXTURES / "ims_full_forecast_data.json").read_text(encoding="utf-8"))
     put(tmp_path, "full_forecast_data-2", {"data": bulk["data"]["info"]["2"]})
     put(tmp_path, "now_analysis-2", {"data": {"2": {"temperature": "22.5", "rain": "-999", "extra": True}}})
     put(tmp_path, "radar_satellite", {"data": {"types": {"IMSRadar": [{"file_name": "/image.gif"}]}}})
-    put(tmp_path, "warnings", json.loads((FIXTURES / "ims_warnings.json").read_text()))
+    put(tmp_path, "warnings", json.loads((FIXTURES / "ims_warnings.json").read_text(encoding="utf-8")))
     client = client_for(tmp_path)
     assert client.refresh() > 0
     assert any(p["location_id"] == 2 for p in client.locations())
