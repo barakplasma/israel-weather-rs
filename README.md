@@ -214,6 +214,10 @@ Server settings (flags or env vars):
 
 `WEATHER_URL`, `WEATHER_IMS_BASE_URL` (default `https://ims.gov.il/en`), `WEATHER_CACHE_DIR` and `RUST_LOG` (default `info` for the server) apply as well. The server shuts down cleanly on SIGTERM, so it works fine as a Kubernetes Deployment with `/healthz` as its probe.
 
+### Docs
+
+`weather serve` also serves its docs, generated from the code: `/docs/` (this README and `docs/` rendered, an API reference built from the OpenAPI document and the MCP tool definitions, and the CLI help), `/llms.txt` and `/openapi.json`. `weather docs --out site` writes the same files. The [docs site](https://barakplasma.github.io/israel-weather-rs/) adds rustdoc and the Python API docs.
+
 ### MCP server (for AI assistants)
 
 The same build has a built-in [Model Context Protocol](https://modelcontextprotocol.io) server, so an assistant such as Claude can ask for Israeli forecasts directly. It reads the same cached data as the web UI and never calls IMS per tool call. Its tools are all read-only:

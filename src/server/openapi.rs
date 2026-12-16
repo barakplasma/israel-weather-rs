@@ -35,7 +35,12 @@ use utoipa::OpenApi;
 struct Doc;
 
 pub async fn openapi() -> Json<utoipa::openapi::OpenApi> {
-    Json(Doc::openapi())
+    Json(document())
+}
+
+/// The OpenAPI document served at `/openapi.json`.
+pub fn document() -> utoipa::openapi::OpenApi {
+    Doc::openapi()
 }
 
 #[cfg(test)]
@@ -43,8 +48,8 @@ mod tests {
     use crate::server::test_support::*;
 
     /// Every `.route(...)` path in the router, read from its source so a new route can't be
-    /// added without documenting it. `/openapi.json` describes itself; `/mcp` is MCP, which
-    /// lists its own tools.
+    /// added without documenting it. `/openapi.json`, `/llms.txt` and `/docs` are the docs
+    /// themselves; `/mcp` is MCP, which lists its own tools.
     fn router_paths() -> Vec<String> {
         let source = include_str!("mod.rs");
         let start = source.find("fn router_with_mcp(").expect("router function");
@@ -52,6 +57,7 @@ mod tests {
         body.split(".route(")
             .skip(1)
             .map(|call| call.split('"').nth(1).expect("route path").to_string())
+            .filter(|path| !path.starts_with("/docs") && path != "/llms.txt")
             .filter(|path| path != "/openapi.json")
             .collect()
     }

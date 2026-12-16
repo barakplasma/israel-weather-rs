@@ -312,6 +312,11 @@ impl WeatherMcp {
         }
     }
 
+    /// The tools `tools/list` returns: name, description and input schema.
+    pub fn tool_definitions() -> Vec<rmcp::model::Tool> {
+        Self::tool_router().list_all()
+    }
+
     /// The current snapshot, waiting for a refresh that is loading the first one. Like a page
     /// load, starts a background refresh when the data is older than the server's max age.
     async fn snapshot(&self) -> Result<Arc<Snapshot>, String> {

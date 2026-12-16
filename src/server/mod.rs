@@ -9,6 +9,7 @@
 
 mod api;
 pub mod codes;
+pub mod docs;
 pub mod error_reporting;
 mod ims_website;
 pub mod mcp;
@@ -538,6 +539,10 @@ pub fn router_with_mcp(state: AppState, mcp: Option<mcp::HttpOptions>) -> Router
     };
     routes
         .route("/healthz", get(healthz))
+        .route("/llms.txt", get(docs::llms))
+        .route("/docs", get(docs::docs_root))
+        .route("/docs/", get(docs::docs_index))
+        .route("/docs/{file}", get(docs::docs_page))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/status", get(api::status))
         .route("/api/ims", get(api::extras))

@@ -1,5 +1,5 @@
 // Offline support: the app shell and the last forecast you looked at stay available.
-// API calls and pages: network first, cached copy when offline.
+// API calls, pages and docs: network first, cached copy when offline.
 // Other assets (trunk hashes their names): cache first.
 const CACHE = "weather-v1";
 
@@ -10,7 +10,10 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin) return;
-  const fresh = req.mode === "navigate" || url.pathname.startsWith("/v1/") || url.pathname.startsWith("/api/");
+  const fresh =
+    req.mode === "navigate" ||
+    ["/v1/", "/api/", "/docs"].some((p) => url.pathname.startsWith(p)) ||
+    ["/llms.txt", "/openapi.json"].includes(url.pathname);
   e.respondWith(fresh ? networkFirst(req) : cacheFirst(req));
 });
 
