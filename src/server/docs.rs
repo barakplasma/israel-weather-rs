@@ -195,7 +195,13 @@ pub fn llms_txt() -> String {
     }
     out += "- [OpenAPI document](openapi.json)\n\n## HTTP API\n\n";
     for r in routes() {
-        let _ = writeln!(out, "- `{} {}`: {}", r.method, r.path, first_line(&r.summary));
+        let _ = writeln!(
+            out,
+            "- `{} {}`: {}",
+            r.method,
+            r.path,
+            first_line(&r.summary)
+        );
     }
     out += "\n## MCP tools\n\n";
     for tool in tools() {
@@ -365,8 +371,8 @@ pub fn write_site(dir: &Path, extra_nav: &[(&str, &str)]) -> std::io::Result<()>
     let docs = dir.join("docs");
     std::fs::create_dir_all(&docs)?;
     std::fs::write(dir.join("llms.txt"), llms_txt())?;
-    let openapi = serde_json::to_string_pretty(&super::openapi::document())
-        .map_err(std::io::Error::other)?;
+    let openapi =
+        serde_json::to_string_pretty(&super::openapi::document()).map_err(std::io::Error::other)?;
     std::fs::write(dir.join("openapi.json"), openapi)?;
     std::fs::write(
         dir.join("index.html"),
@@ -401,7 +407,11 @@ mod tests {
     fn llms_txt_lists_every_route_and_tool() {
         let text = llms_txt();
         for r in routes() {
-            assert!(text.contains(&format!("`{} {}`", r.method, r.path)), "{}", r.path);
+            assert!(
+                text.contains(&format!("`{} {}`", r.method, r.path)),
+                "{}",
+                r.path
+            );
         }
         let tools = tools();
         assert!(!tools.is_empty());
@@ -412,9 +422,18 @@ mod tests {
 
     #[test]
     fn links_point_at_pages_or_github() {
-        assert_eq!(rewrite("README.md", "docs/caching.md#top", false), "caching.html#top");
-        assert_eq!(rewrite("docs/architecture-spec.md", "caching.md", false), "caching.html");
-        assert_eq!(rewrite("README.md", "https://example.com", false), "https://example.com");
+        assert_eq!(
+            rewrite("README.md", "docs/caching.md#top", false),
+            "caching.html#top"
+        );
+        assert_eq!(
+            rewrite("docs/architecture-spec.md", "caching.md", false),
+            "caching.html"
+        );
+        assert_eq!(
+            rewrite("README.md", "https://example.com", false),
+            "https://example.com"
+        );
         assert_eq!(
             rewrite("docs/ims-website-api.md", "third-party/x.txt", false),
             format!("{REPO}/blob/master/docs/third-party/x.txt")
@@ -426,7 +445,13 @@ mod tests {
     fn site_has_every_page() {
         let dir = std::env::temp_dir().join(format!("weather-docs-{}", std::process::id()));
         write_site(&dir, &[]).unwrap();
-        for file in ["llms.txt", "openapi.json", "index.html", "docs/index.html", "docs/api.md"] {
+        for file in [
+            "llms.txt",
+            "openapi.json",
+            "index.html",
+            "docs/index.html",
+            "docs/api.md",
+        ] {
             assert!(dir.join(file).exists(), "{file}");
         }
         let index = std::fs::read_to_string(dir.join("docs/index.html")).unwrap();
