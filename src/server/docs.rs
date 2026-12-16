@@ -180,10 +180,17 @@ pub fn tools() -> Vec<Value> {
         .collect()
 }
 
-/// The first paragraph on one line: doc comments wrap at 100 columns.
+/// The first paragraph on one line: doc comments wrap at 100 columns, sometimes after a hyphen.
 fn first_paragraph(text: &str) -> String {
     let paragraph = text.trim().split("\n\n").next().unwrap_or("");
-    paragraph.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::new();
+    for word in paragraph.split_whitespace() {
+        if !out.is_empty() && !out.ends_with('-') {
+            out.push(' ');
+        }
+        out += word;
+    }
+    out
 }
 
 /// The API reference page.
@@ -446,6 +453,14 @@ mod tests {
         for tool in tools {
             assert!(text.contains(tool["name"].as_str().unwrap()));
         }
+    }
+
+    #[test]
+    fn first_paragraph_joins_wrapped_lines() {
+        assert_eq!(
+            first_paragraph("stale-while-\nrevalidate. Then\nmore.\n\nNext"),
+            "stale-while-revalidate. Then more."
+        );
     }
 
     #[test]
