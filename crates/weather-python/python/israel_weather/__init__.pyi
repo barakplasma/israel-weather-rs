@@ -1,6 +1,25 @@
 from os import PathLike
-from typing import Any, Literal, TypedDict
-from .compat import Daily as Daily, Forecast as Forecast, Hourly as Hourly, RadarSatellite as RadarSatellite, Warning as Warning, Weather as Weather, WeatherIL as WeatherIL
+from typing import Any, Literal, TypedDict, final
+
+from .compat import Daily as Daily
+from .compat import Forecast as Forecast
+from .compat import Hourly as Hourly
+from .compat import RadarSatellite as RadarSatellite
+from .compat import Warning as Warning
+from .compat import Weather as Weather
+from .compat import WeatherIL as WeatherIL
+
+__all__ = [
+    "Client",
+    "Daily",
+    "Forecast",
+    "Hourly",
+    "RadarSatellite",
+    "Warning",
+    "Weather",
+    "WeatherIL",
+    "WeatherUnavailableError",
+]
 
 class WeatherUnavailableError(RuntimeError): ...
 
@@ -61,13 +80,26 @@ class NearbyObservation(TypedDict):
     station: StationObservation
     distance_km: float
 
+@final
 class Client:
-    def __init__(self, language: Literal["en", "he"] = "en", cache_dir: str | PathLike[str] | None = None, offline: bool = False, base_url: str | None = None, xml_url: str | None = None, cache_expiration_in_sec: int | None = None) -> None: ...
+    def __new__(
+        cls,
+        language: Literal["en", "he"] = "en",
+        cache_dir: str | PathLike[str] | None = None,
+        offline: bool = False,
+        base_url: str | None = None,
+        xml_url: str | None = None,
+        cache_expiration_in_sec: int | None = None,
+    ) -> Client: ...
     def refresh(self) -> int: ...
     def locations(self) -> list[Location]: ...
     def forecast(self, location_id: int) -> NormalizedForecast: ...
     def current_analysis(self, location_id: int) -> WebsiteResult: ...
-    def current_observation(self, latitude: float, longitude: float) -> NearbyObservation | None: ...
+    def current_observation(
+        self, latitude: float, longitude: float
+    ) -> NearbyObservation | None: ...
     def warnings(self) -> WebsiteResult: ...
     def radar_images(self) -> WebsiteResult: ...
-    def website(self, endpoint: str, location_id: int | None = None) -> WebsiteResult: ...
+    def website(
+        self, endpoint: str, location_id: int | None = None
+    ) -> WebsiteResult: ...

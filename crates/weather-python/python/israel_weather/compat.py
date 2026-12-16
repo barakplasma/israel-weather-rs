@@ -2,17 +2,26 @@
 
 Inspired by Tomer Klein's MIT-licensed py-weatheril; see repository attribution.
 """
+
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
-import math
 
 from ._native import Client, WeatherUnavailableError
 
 TZ = ZoneInfo("Asia/Jerusalem")
-HE_DAYS = ["יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "שבת", "יום ראשון"]
+HE_DAYS = [
+    "יום שני",
+    "יום שלישי",
+    "יום רביעי",
+    "יום חמישי",
+    "יום שישי",
+    "שבת",
+    "יום ראשון",
+]
 
 
 def _number(value, kind=float, default=None):
@@ -147,13 +156,32 @@ class RadarSatellite:
 
 
 class WeatherIL:
-    def __init__(self, location, language="he", cache_expiration_in_sec=30, *, cache_dir=None, offline=False, base_url=None, xml_url=None):
+    """py-weatheril compatible client for one IMS location.
+
+    ``location`` is an IMS location id. ``language`` is "he" or "en".
+    ``cache_expiration_in_sec`` controls how long website data stays fresh.
+    ``weather.client`` is the underlying native ``Client``.
+    """
+
+    def __init__(
+        self,
+        location,
+        language="he",
+        cache_expiration_in_sec=30,
+        *,
+        cache_dir=None,
+        offline=False,
+        base_url=None,
+        xml_url=None,
+    ):
         self.location = str(int(location))
         if not 0 < int(self.location) <= 32767:
             raise ValueError("location must be a positive IMS ID")
         self.language = language
         self.offline = offline
-        self.client = Client(language, cache_dir, offline, base_url, xml_url, cache_expiration_in_sec)
+        self.client = Client(
+            language, cache_dir, offline, base_url, xml_url, cache_expiration_in_sec
+        )
 
     def _data(self, endpoint, lid=None):
         try:
@@ -167,7 +195,14 @@ class WeatherIL:
         wind = _mapping(self._data("wind_directions"))
         if not location:
             try:
-                location = next(({"name": p["name"]} for p in self.client.locations() if str(p["location_id"]) == self.location), {})
+                location = next(
+                    (
+                        {"name": p["name"]}
+                        for p in self.client.locations()
+                        if str(p["location_id"]) == self.location
+                    ),
+                    {},
+                )
             except WeatherUnavailableError:
                 pass
         return location, codes, wind
@@ -181,34 +216,71 @@ class WeatherIL:
         return _number(_mapping(wind.get(str(code))).get("direction"), int, -1)
 
     def get_current_analysis(self) -> Weather | None:
-        raw = _mapping(_mapping(self._data("now_analysis", int(self.location))).get(self.location))
+        """Current conditions for the location, or None when IMS has no analysis."""
+        raw = _mapping(
+            _mapping(self._data("now_analysis", int(self.location))).get(self.location)
+        )
         if not raw:
             return None
         location, codes, wind = self._metadata()
         code = _number(raw.get("weather_code"), int)
         direction = _number(raw.get("wind_direction_id"), int)
-        ints = ["rain_chance", "wind_speed", "wind_chill", "heat_stress_level", "u_v_index", "u_v_i_max", "min_temp", "max_temp", "pm10", "gust_speed"]
+        ints = [
+            "rain_chance",
+            "wind_speed",
+            "wind_chill",
+            "heat_stress_level",
+            "u_v_index",
+            "u_v_i_max",
+            "min_temp",
+            "max_temp",
+            "pm10",
+            "gust_speed",
+        ]
         floats = ["rain", "temperature", "feels_like", "u_v_i_factor", "wave_height"]
         return Weather(
-            language=self.language, lid=str(raw.get("lid", self.location)),
+            language=self.language,
+            lid=str(raw.get("lid", self.location)),
             humidity=_number(raw.get("relative_humidity"), int),
             due_point_temp=_number(raw.get("due_point_Temp"), int),
-            forecast_time=_time(raw.get("forecast_time")), modified_at=_time(raw.get("modified")),
-            u_v_level=raw.get("u_v_level"), json=raw, weather_code=code, wind_direction_id=direction,
-            location=location.get("name", "Nothing"), description=self._description(codes, code),
+            forecast_time=_time(raw.get("forecast_time")),
+            modified_at=_time(raw.get("modified")),
+            u_v_level=raw.get("u_v_level"),
+            json=raw,
+            weather_code=code,
+            wind_direction_id=direction,
+            location=location.get("name", "Nothing"),
+            description=self._description(codes, code),
             wind_direction=self._direction(wind, direction),
             **{k: _number(raw.get(k), int) for k in ints},
             **{k: _number(raw.get(k)) for k in floats},
         )
 
     def get_forecast(self) -> Forecast:
+        """Daily forecasts, each with its hourly forecasts."""
         raw = _mapping(self._data("full_forecast_data", int(self.location)))
         if not raw:
             return Forecast()
         location, codes, wind = self._metadata()
         result = Forecast()
-        ints = ["temperature", "heat_stress_level", "pm10", "relative_humidity", "wind_speed", "wind_chill", "u_v_index", "u_v_i_max", "gust_speed"]
-        floats = ["precise_temperature", "heat_stress", "rain", "rain_chance", "wave_height"]
+        ints = [
+            "temperature",
+            "heat_stress_level",
+            "pm10",
+            "relative_humidity",
+            "wind_speed",
+            "wind_chill",
+            "u_v_index",
+            "u_v_i_max",
+            "gust_speed",
+        ]
+        floats = [
+            "precise_temperature",
+            "heat_stress",
+            "rain",
+            "rain_chance",
+            "wave_height",
+        ]
         for day, record in sorted(raw.items()):
             date = _time(day)
             if date is None:
@@ -221,26 +293,45 @@ class WeatherIL:
                 entry = _mapping(entry)
                 hcode = _number(entry.get("weather_code"), int)
                 direction = _number(entry.get("wind_direction_id"), int)
-                hours.append(Hourly(
-                    language=self.language, hour=hour, forecast_time=_time(entry.get("forecast_time")),
-                    created=_time(entry.get("created")), weather_code=hcode, wind_direction_id=direction,
-                    weather=self._description(codes, hcode), wind_direction=self._direction(wind, direction),
-                    **{k: _number(entry.get(k), int) for k in ints},
-                    **{k: _number(entry.get(k)) for k in floats},
-                ))
-            result.days.append(Daily(
-                language=self.language, date=date, lid=str(daily.get("lid", self.location)), weather_code=code,
-                minimum_temperature=_number(daily.get("minimum_temperature"), int),
-                maximum_temperature=_number(daily.get("maximum_temperature"), int),
-                maximum_uvi=_number(daily.get("maximum_uvi"), int),
-                u_v_i_factor=_number(daily.get("u_v_i_factor")),
-                description=str(_mapping(record.get("country")).get("description") or "").rstrip(),
-                hours=hours, day=HE_DAYS[date.weekday()] if self.language == "he" else date.strftime("%A"),
-                location=location.get("name", "Nothing"), weather=self._description(codes, code),
-            ))
+                hours.append(
+                    Hourly(
+                        language=self.language,
+                        hour=hour,
+                        forecast_time=_time(entry.get("forecast_time")),
+                        created=_time(entry.get("created")),
+                        weather_code=hcode,
+                        wind_direction_id=direction,
+                        weather=self._description(codes, hcode),
+                        wind_direction=self._direction(wind, direction),
+                        **{k: _number(entry.get(k), int) for k in ints},
+                        **{k: _number(entry.get(k)) for k in floats},
+                    )
+                )
+            result.days.append(
+                Daily(
+                    language=self.language,
+                    date=date,
+                    lid=str(daily.get("lid", self.location)),
+                    weather_code=code,
+                    minimum_temperature=_number(daily.get("minimum_temperature"), int),
+                    maximum_temperature=_number(daily.get("maximum_temperature"), int),
+                    maximum_uvi=_number(daily.get("maximum_uvi"), int),
+                    u_v_i_factor=_number(daily.get("u_v_i_factor")),
+                    description=str(
+                        _mapping(record.get("country")).get("description") or ""
+                    ).rstrip(),
+                    hours=hours,
+                    day=HE_DAYS[date.weekday()]
+                    if self.language == "he"
+                    else date.strftime("%A"),
+                    location=location.get("name", "Nothing"),
+                    weather=self._description(codes, code),
+                )
+            )
         return result
 
     def get_warnings(self) -> list[Warning]:
+        """Active IMS warnings for the location's region."""
         locations = _mapping(self._data("locations_info"))
         location = _mapping(locations.get(self.location))
         if not location or location.get("rid") is None:
@@ -250,7 +341,15 @@ class WeatherIL:
         regions = _mapping(metadata.get("regions"))
         if not regions:
             region_list = self._data("regions")
-            regions = {str(item["rid"]): item for item in region_list if isinstance(item, dict) and "rid" in item} if isinstance(region_list, list) else {}
+            regions = (
+                {
+                    str(item["rid"]): item
+                    for item in region_list
+                    if isinstance(item, dict) and "rid" in item
+                }
+                if isinstance(region_list, list)
+                else {}
+            )
         if rid not in regions:
             raise ValueError(f"Region not found for ID {rid}")
         days = _mapping(_mapping(self._data("warnings")).get("full_warnings_data"))
@@ -258,22 +357,65 @@ class WeatherIL:
         for day in days.values():
             for alert in _mapping(_mapping(day).get(rid)).values():
                 alert = _mapping(alert)
-                severity = _mapping(_mapping(metadata.get("warning_severity")).get(str(alert.get("severity_id"))))
-                kind = _mapping(_mapping(metadata.get("ims_warning_type")).get(str(alert.get("warning_type_id"))))
-                text = str(alert.get("text_full") or alert.get("full_en" if self.language == "en" else "full_he") or "").strip()
-                warnings.append(Warning(
-                    language=self.language, location_id=int(self.location),
-                    **{k: _number(alert.get(k), int) for k in ("wid", "alert_id", "severity_id", "warning_type_id", "valid_from_unix")},
-                    **{k: _time(alert.get(k)) for k in ("sent", "valid_from", "valid_to")},
-                    **{k: str(alert.get(k) or "") for k in ("full_en", "full_he", "text")},
-                    text_full=text, region_name=_mapping(regions.get(rid)).get("name", ""),
-                    severity=severity.get("severity_name", ""), warning_type=kind.get("name", ""),
-                    groups=[_mapping(_mapping(metadata.get("warning_groups")).get("g-" + str(g))).get("name", str(g)) for g in alert.get("groups") or []],
-                    regions=[_mapping(regions.get("r-" + str(r))).get("name", str(r)) for r in alert.get("regions") or []],
-                ))
+                severity = _mapping(
+                    _mapping(metadata.get("warning_severity")).get(
+                        str(alert.get("severity_id"))
+                    )
+                )
+                kind = _mapping(
+                    _mapping(metadata.get("ims_warning_type")).get(
+                        str(alert.get("warning_type_id"))
+                    )
+                )
+                text = str(
+                    alert.get("text_full")
+                    or alert.get("full_en" if self.language == "en" else "full_he")
+                    or ""
+                ).strip()
+                warnings.append(
+                    Warning(
+                        language=self.language,
+                        location_id=int(self.location),
+                        **{
+                            k: _number(alert.get(k), int)
+                            for k in (
+                                "wid",
+                                "alert_id",
+                                "severity_id",
+                                "warning_type_id",
+                                "valid_from_unix",
+                            )
+                        },
+                        **{
+                            k: _time(alert.get(k))
+                            for k in ("sent", "valid_from", "valid_to")
+                        },
+                        **{
+                            k: str(alert.get(k) or "")
+                            for k in ("full_en", "full_he", "text")
+                        },
+                        text_full=text,
+                        region_name=_mapping(regions.get(rid)).get("name", ""),
+                        severity=severity.get("severity_name", ""),
+                        warning_type=kind.get("name", ""),
+                        groups=[
+                            _mapping(
+                                _mapping(metadata.get("warning_groups")).get(
+                                    "g-" + str(g)
+                                )
+                            ).get("name", str(g))
+                            for g in alert.get("groups") or []
+                        ],
+                        regions=[
+                            _mapping(regions.get("r-" + str(r))).get("name", str(r))
+                            for r in alert.get("regions") or []
+                        ],
+                    )
+                )
         return warnings
 
     def get_radar_images(self) -> RadarSatellite:
+        """Radar and satellite image URLs."""
         kinds = _mapping(_mapping(self._data("radar_satellite")).get("types"))
 
         def urls(items):
@@ -288,7 +430,10 @@ class WeatherIL:
             return result
 
         return RadarSatellite(
-            imsradar_images=urls(kinds.get("IMSRadar")), radar_images=urls(kinds.get("radar")),
-            middle_east_satellite_images=urls(_mapping(kinds.get("satellite")).get("NATURAL")),
+            imsradar_images=urls(kinds.get("IMSRadar")),
+            radar_images=urls(kinds.get("radar")),
+            middle_east_satellite_images=urls(
+                _mapping(kinds.get("satellite")).get("NATURAL")
+            ),
             europe_satellite_images=urls(kinds.get("EUROPE")),
         )
