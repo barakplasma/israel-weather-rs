@@ -117,10 +117,25 @@ pub fn pages() -> Vec<Page> {
 pub struct Route {
     pub method: String,
     pub path: String,
-    /// First paragraph of the handler's doc comment.
+    /// The handler's doc comment, as utoipa splits it: the first line.
     pub summary: String,
     /// The rest of the handler's doc comment.
     pub description: String,
+    /// The `200` response's description from `#[utoipa::path]`, or else its body type.
+    pub response: String,
+}
+
+impl Route {
+    /// The doc comment's first paragraph on one line, or the `200` response's description for
+    /// handlers without a doc comment.
+    pub fn short(&self) -> String {
+        let paragraph = first_paragraph(&format!("{}\n{}", self.summary, self.description));
+        if paragraph.is_empty() {
+            self.response.clone()
+        } else {
+            paragraph
+        }
+    }
 }
 
 /// Every operation in the OpenAPI document, in path order.
@@ -137,11 +152,24 @@ pub fn routes() -> Vec<Route> {
                     path: path.clone(),
                     summary: text("summary"),
                     description: text("description"),
+                    response: response(&op["responses"]["200"]),
                 });
             }
         }
     }
     routes
+}
+
+/// A response's description, or else the type name from its JSON body's schema reference.
+fn response(r: &Value) -> String {
+    match r["description"].as_str() {
+        Some(d) if !d.trim().is_empty() => d.trim().to_string(),
+        _ => r["content"]["application/json"]["schema"]["$ref"]
+            .as_str()
+            .and_then(|s| s.rsplit('/').next())
+            .map(|name| format!("Returns `{name}`."))
+            .unwrap_or_default(),
+    }
 }
 
 /// The MCP tools as `tools/list` returns them (`name`, `description`, `inputSchema`).
@@ -152,8 +180,10 @@ pub fn tools() -> Vec<Value> {
         .collect()
 }
 
-fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or("").trim()
+/// The first paragraph on one line: doc comments wrap at 100 columns.
+fn first_paragraph(text: &str) -> String {
+    let paragraph = text.trim().split("\n\n").next().unwrap_or("");
+    paragraph.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The API reference page.
@@ -164,6 +194,9 @@ pub fn api_markdown() -> String {
     );
     for r in routes() {
         let _ = write!(out, "\n### `{} {}`\n\n", r.method, r.path);
+        if r.summary.is_empty() {
+            let _ = write!(out, "{}\n\n", r.short());
+        }
         for part in [&r.summary, &r.description] {
             if !part.is_empty() {
                 let _ = write!(out, "{part}\n\n");
@@ -195,13 +228,7 @@ pub fn llms_txt() -> String {
     }
     out += "- [OpenAPI document](openapi.json)\n\n## HTTP API\n\n";
     for r in routes() {
-        let _ = writeln!(
-            out,
-            "- `{} {}`: {}",
-            r.method,
-            r.path,
-            first_line(&r.summary)
-        );
+        let _ = writeln!(out, "- `{} {}`: {}", r.method, r.path, r.short());
     }
     out += "\n## MCP tools\n\n";
     for tool in tools() {
@@ -209,7 +236,7 @@ pub fn llms_txt() -> String {
             out,
             "- `{}`: {}",
             tool["name"].as_str().unwrap_or(""),
-            first_line(tool["description"].as_str().unwrap_or(""))
+            first_paragraph(tool["description"].as_str().unwrap_or(""))
         );
     }
     out
@@ -413,6 +440,7 @@ mod tests {
                 r.path
             );
         }
+        assert!(!text.contains("`: \n"), "a route has no summary:\n{text}");
         let tools = tools();
         assert!(!tools.is_empty());
         for tool in tools {
