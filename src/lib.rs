@@ -1,3 +1,13 @@
+//! Israel Meteorological Service (IMS) forecasts: download, cache and query.
+//!
+//! The library downloads the IMS XML forecast ([`get_israeli_weather_forecast`]) and the IMS
+//! website JSON ([`ims_website`]), keeps them in an on-disk cache, and answers queries from that
+//! cache. [`client`] is the high-level client the Python bindings use; [`hourly`] builds hourly
+//! forecasts, and [`observations`] finds the nearest station reading. With the `server` feature,
+//! `server` serves Open-Meteo and MET Norway compatible APIs, an MCP endpoint and the web UI.
+//!
+//! Human docs: README.md and docs/. Machine-readable API: `GET /openapi.json` on `weather serve`.
+
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;

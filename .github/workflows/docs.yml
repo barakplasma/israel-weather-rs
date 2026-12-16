@@ -1,0 +1,58 @@
+name: Docs
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      # Same pages `weather serve` has at /docs, plus llms.txt and openapi.json.
+      - name: Docs site from the code
+        run: >-
+          cargo run --features server -- docs --out site
+          --nav "Rust API=../rust/israel_weather_rs/index.html"
+          --nav "Python API=../python/israel_weather.html"
+      - name: Rust API docs (rustdoc)
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
+        run: |
+          cargo doc --no-deps --lib --features server -p israel-weather-rs -p weather-api
+          cp -r target/doc site/rust
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Python API docs (pdoc, from docstrings and stubs)
+        run: |
+          python -m pip install pdoc ./crates/weather-python
+          pdoc israel_weather -o site/python
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

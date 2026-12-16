@@ -9,6 +9,7 @@
 
 mod api;
 pub mod codes;
+pub mod docs;
 pub mod error_reporting;
 mod ims_website;
 pub mod mcp;
@@ -419,6 +420,9 @@ async fn web_asset(uri: axum::http::Uri, headers: axum::http::HeaderMap) -> Resp
     response
 }
 
+/// Readiness probe: 200 "ok" once a forecast is loaded, 503 before that.
+#[utoipa::path(get, path = "/healthz", tag = "ops",
+    responses((status = 200, description = "Forecast loaded", body = String), (status = 503, description = "Forecast not loaded yet", body = String)))]
 async fn healthz(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
     match state.snapshot() {
         Some(_) => "ok".into_response(),
@@ -535,6 +539,10 @@ pub fn router_with_mcp(state: AppState, mcp: Option<mcp::HttpOptions>) -> Router
     };
     routes
         .route("/healthz", get(healthz))
+        .route("/llms.txt", get(docs::llms))
+        .route("/docs", get(docs::docs_root))
+        .route("/docs/", get(docs::docs_index))
+        .route("/docs/{file}", get(docs::docs_page))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/status", get(api::status))
         .route("/api/ims", get(api::extras))
@@ -569,7 +577,7 @@ pub fn router_with_mcp(state: AppState, mcp: Option<mcp::HttpOptions>) -> Router
         )
         .route(
             "/weatherapi/locationforecast/2.0/complete",
-            get(metno::compact),
+            get(metno::complete),
         )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

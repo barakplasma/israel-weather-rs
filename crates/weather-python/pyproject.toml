@@ -10,10 +10,12 @@ dependencies = ["tzdata; platform_system == 'Windows'"]
 description = "Native Rust client for IMS weather forecasts and website data"
 readme = "README.md"
 license = "MIT"
-classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3", "Typing :: Typed", "Topic :: Scientific/Engineering :: Atmospheric Science"]
 
 [project.urls]
 Repository = "https://github.com/barakplasma/israel-weather-rs"
+Documentation = "https://github.com/barakplasma/israel-weather-rs/blob/master/docs/python-bindings.md"
+Issues = "https://github.com/barakplasma/israel-weather-rs/issues"
 
 [tool.maturin]
 python-source = "python"

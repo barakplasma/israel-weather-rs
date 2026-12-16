@@ -47,6 +47,59 @@ enum Command {
     /// Run an MCP server over stdin/stdout, for MCP clients that start it themselves
     #[cfg(feature = "server")]
     Mcp(DataArgs),
+    /// Write the docs site (llms.txt, openapi.json and docs/), the same docs `serve` has at
+    /// /docs, to a directory
+    #[cfg(feature = "server")]
+    Docs(DocsArgs),
+}
+
+#[cfg(feature = "server")]
+#[derive(clap::Args, Debug)]
+struct DocsArgs {
+    /// Directory to write to
+    #[arg(long, default_value = "site")]
+    out: std::path::PathBuf,
+
+    /// Extra link on every page, as LABEL=URL (URL relative to docs/). Repeatable
+    #[arg(long = "nav", value_parser = parse_nav)]
+    nav: Vec<(String, String)>,
+}
+
+#[cfg(feature = "server")]
+fn parse_nav(s: &str) -> Result<(String, String), String> {
+    s.split_once('=')
+        .map(|(label, url)| (label.to_string(), url.to_string()))
+        .ok_or_else(|| "expected LABEL=URL".to_string())
+}
+
+/// `weather --help` and every subcommand's help, as Markdown for the docs.
+#[cfg(feature = "server")]
+fn cli_help() -> String {
+    use clap::CommandFactory;
+    let mut command = Args::command();
+    let mut out = format!(
+        "# Command line\n\n```text\n{}\n```\n",
+        command.render_long_help()
+    );
+    for sub in command.get_subcommands_mut() {
+        let name = sub.get_name().to_string();
+        out += &format!(
+            "\n## weather {name}\n\n```text\n{}\n```\n",
+            sub.render_long_help()
+        );
+    }
+    out
+}
+
+#[cfg(feature = "server")]
+fn docs(args: DocsArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let nav: Vec<(&str, &str)> = args
+        .nav
+        .iter()
+        .map(|(label, url)| (label.as_str(), url.as_str()))
+        .collect();
+    israel_weather_rs::server::docs::write_site(&args.out, &nav)?;
+    Ok(())
 }
 
 #[cfg(feature = "server")]
@@ -187,11 +240,15 @@ fn run(args: Args) -> Result<String, Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    #[cfg(feature = "server")]
+    let _ = israel_weather_rs::server::docs::CLI_HELP.set(cli_help());
     let result = match args.command {
         #[cfg(feature = "server")]
         Some(Command::Serve(serve_args)) => serve(serve_args, args.offline).map(|()| String::new()),
         #[cfg(feature = "server")]
         Some(Command::Mcp(data_args)) => mcp(data_args, args.offline).map(|()| String::new()),
+        #[cfg(feature = "server")]
+        Some(Command::Docs(docs_args)) => docs(docs_args).map(|()| String::new()),
         None => {
             israel_weather_rs::init_logging();
             run(args)

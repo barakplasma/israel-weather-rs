@@ -1,7 +1,7 @@
 //! Independent IMS automatic-station observations. Forecast data is never modified.
 //! IMS timestamps in the ten-minute XML are fixed winter time (UTC+02:00).
-//! See https://ims.gov.il/en/CurrentDataXML and the station catalog used by
-//! https://ims.gov.il/en/stations. XML station numbers are Envista IDs, not forecast LIDs.
+//! See <https://ims.gov.il/en/CurrentDataXML> and the station catalog used by
+//! <https://ims.gov.il/en/stations>. XML station numbers are Envista IDs, not forecast LIDs.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

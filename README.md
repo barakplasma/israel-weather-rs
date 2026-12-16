@@ -104,7 +104,7 @@ cargo install --path .
 
 ## Python client (optional)
 
-The native `israel_weather` package uses the Rust library without a server. See [Python bindings](docs/python-bindings.md). Wheel artifacts are built by CI; no PyPI release yet.
+The native `israel_weather` package uses the Rust library without a server. See [Python bindings](docs/python-bindings.md). Install it with `pip install israel-weather-rs`. Wheels cover Linux x86_64/aarch64, macOS arm64/x86_64 and Windows x86_64 on Python 3.10+.
 
 ## Web server (optional)
 
@@ -213,6 +213,10 @@ Server settings (flags or env vars):
 | `--mcp-allowed-hosts` | `WEATHER_MCP_ALLOWED_HOSTS` | empty: any `Host` header. A comma-separated list (for example `weather.example.com,localhost`) rejects other hosts on `/mcp`, to guard against DNS rebinding |
 
 `WEATHER_URL`, `WEATHER_IMS_BASE_URL` (default `https://ims.gov.il/en`), `WEATHER_CACHE_DIR` and `RUST_LOG` (default `info` for the server) apply as well. The server shuts down cleanly on SIGTERM, so it works fine as a Kubernetes Deployment with `/healthz` as its probe.
+
+### Docs
+
+`weather serve` also serves its docs, generated from the code: `/docs/` (this README and `docs/` rendered, an API reference built from the OpenAPI document and the MCP tool definitions, and the CLI help), `/llms.txt` and `/openapi.json`. `weather docs --out site` writes the same files. The [docs site](https://barakplasma.github.io/israel-weather-rs/) adds rustdoc and the Python API docs.
 
 ### MCP server (for AI assistants)
 

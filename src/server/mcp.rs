@@ -5,7 +5,7 @@
 //! - Streamable HTTP at `/mcp` on `weather serve` (stateless, JSON responses), and
 //! - stdio with `weather mcp`, for MCP clients that start the server themselves.
 //!
-//! Both read the shared, scheduled [`Snapshot`](super::Snapshot): a tool call never downloads
+//! Both read the shared, scheduled [`Snapshot`]: a tool call never downloads
 //! the IMS bulk feeds itself. Like a page load it may start a background refresh once the data
 //! is older than `--max-age-minutes`, within the server's IMS rate limits.
 
@@ -310,6 +310,11 @@ impl WeatherMcp {
             state,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// The tools `tools/list` returns: name, description and input schema.
+    pub fn tool_definitions() -> Vec<rmcp::model::Tool> {
+        Self::tool_router().list_all()
     }
 
     /// The current snapshot, waiting for a refresh that is loading the first one. Like a page

@@ -1,0 +1,49 @@
+name: Python lint
+
+on:
+  pull_request:
+    paths: ['crates/weather-python/**', '.github/workflows/python-lint.yml']
+  push:
+    branches: [master]
+    paths: ['crates/weather-python/**', '.github/workflows/python-lint.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  ruff-ty:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: crates/weather-python
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR branch, not the merge commit, so fixes can be pushed back to it.
+          ref: ${{ github.head_ref || github.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: python -m pip install pytest ruff==0.17.7 ty==1.4.0
+      - name: Apply ruff and ty fixes
+        run: |
+          ruff check --fix .
+          ruff format .
+          ty check --fix --python "$(python -c 'import sys; print(sys.prefix)')" || true
+      # Fork PRs and master pushes are not written to; the check below fails instead.
+      - name: Push fixes to the PR branch
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Apply ruff and ty fixes"
+          git push
+      - name: Check
+        run: |
+          ruff check .
+          ruff format --check .
+          ty check --python "$(python -c 'import sys; print(sys.prefix)')"
