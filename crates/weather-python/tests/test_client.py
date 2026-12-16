@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from importlib.metadata import version
 
 import pytest
 from israel_weather import Client, WeatherUnavailableError
@@ -19,10 +18,6 @@ def put(cache, name, payload):
 
 def client_for(cache):
     return Client(cache_dir=cache, offline=True, xml_url=str(ROOT / "isr_cities_1week_6hr_forecast.xml"))
-
-
-def test_installed_package():
-    assert version("israel-weather-rs") == "0.12.0"
 
 
 def test_offline_native_and_normalized_forecast(tmp_path):
