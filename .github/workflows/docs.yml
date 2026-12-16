@@ -30,7 +30,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
         run: |
-          cargo doc --no-deps --features server -p israel-weather-rs -p weather-api
+          cargo doc --no-deps --lib --features server -p israel-weather-rs -p weather-api
           cp -r target/doc site/rust
       - uses: actions/setup-python@v7
         with:
