@@ -18,7 +18,9 @@ The client exposes refresh(), locations(), forecast(location_id), current_analys
 
 ## Distribution and tests
 
-Official PyO3/maturin-action builds cp310-abi3 wheels on Linux x86_64 and ARM64 by default. Optional manual builds also cover macOS ARM64/Intel and Windows x86_64. CI checks wheel metadata, clean installation, pip dependencies, fixture parity, threading, offline fallback, locale isolation and unknown field preservation on Python 3.10 and 3.14. Artifacts are attached to a release only after all platform jobs pass. No automatic PyPI publishing. Separate lockfile should be committed once CI resolves it. See [official PyO3 guide](https://pyo3.rs/) and [Maturin](https://www.maturin.rs/).
+Official PyO3/maturin-action builds cp310-abi3 wheels on Linux x86_64 and ARM64 by default. Optional manual builds also cover macOS ARM64/Intel and Windows x86_64. CI checks wheel metadata, clean installation, pip dependencies, fixture parity, threading, offline fallback, locale isolation and unknown field preservation on Python 3.10 and 3.14. Artifacts are attached to a release only after all platform jobs pass.
+
+PyPI releases use Trusted Publishing (OIDC), with no API token. Push a tag named `python-` followed by the version in `crates/weather-python/Cargo.toml`, for example `python-0.7.1-alpha.1`. That tag builds wheels for all five platforms and publishes them to [`israel-weather-rs`](https://pypi.org/project/israel-weather-rs/) through the `pypi` environment, which accepts only `python-*` tags. The publish job runs only while the repository variable `ISRAEL_WEATHER_ENABLE_PYPI_PUBLISH` is `true`. Rust releases do not publish to PyPI. Separate lockfile should be committed once CI resolves it. See [official PyO3 guide](https://pyo3.rs/) and [Maturin](https://www.maturin.rs/).
 
 Future: filtered warnings, richer native Python payload stubs, datetime objects, and deeper py-weatheril compatibility.
 

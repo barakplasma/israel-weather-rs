@@ -2,6 +2,7 @@ name: Python wheels
 on:
   push:
     branches: [master]
+    tags: ['python-*']
   pull_request:
   release:
     types: [created]
@@ -21,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.all_platforms && '[{"runner":"ubuntu-latest","target":"x86_64"},{"runner":"ubuntu-24.04-arm","target":"aarch64"},{"runner":"macos-latest","target":"aarch64"},{"runner":"macos-15-intel","target":"x86_64"},{"runner":"windows-latest","target":"x86_64"}]' || '[{"runner":"ubuntu-latest","target":"x86_64"},{"runner":"ubuntu-24.04-arm","target":"aarch64"}]') }}
+        include: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.all_platforms) || startsWith(github.ref, 'refs/tags/python-')) && '[{"runner":"ubuntu-latest","target":"x86_64"},{"runner":"ubuntu-24.04-arm","target":"aarch64"},{"runner":"macos-latest","target":"aarch64"},{"runner":"macos-15-intel","target":"x86_64"},{"runner":"windows-latest","target":"x86_64"}]' || '[{"runner":"ubuntu-latest","target":"x86_64"},{"runner":"ubuntu-24.04-arm","target":"aarch64"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -77,3 +78,32 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           files: dist/*.whl
+  publish:
+    # Python wheels have their own version, released with python-<crate version> tags.
+    if: startsWith(github.ref, 'refs/tags/python-') && vars.ISRAEL_WEATHER_ENABLE_PYPI_PUBLISH == 'true'
+    needs: wheels
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/israel-weather-rs/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check tag matches Python package version
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          version = tomllib.load(open("crates/weather-python/Cargo.toml", "rb"))["package"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          assert tag == f"python-{version}", (tag, version)
+          PY
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
