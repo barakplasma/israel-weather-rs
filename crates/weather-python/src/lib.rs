@@ -1,3 +1,6 @@
+//! PyO3 bindings that build the `israel_weather._native` extension of the `israel-weather-rs`
+//! Python package. The Python API, stubs and docs live in `python/` and docs/python-bindings.md.
+
 use std::path::PathBuf;
 
 use israel_weather_rs::Error;

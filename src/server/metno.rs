@@ -139,6 +139,16 @@ fn step(window: &[HourlyPoint], lat: f64, lon: f64) -> Value {
     json!({"time": iso(p.time_utc()), "data": data})
 }
 
+/// `complete` returns the same body as `compact`; documented separately so OpenAPI lists both routes.
+#[utoipa::path(get, path = "/weatherapi/locationforecast/2.0/complete", tag = "met-norway", params(Params),
+    responses((status = 200, description = "Same body as compact: this server has no extra complete fields", body = serde_json::Value), (status = 400, description = "Bad parameter", body = weather_api::ApiError), (status = 503, description = "No forecast loaded yet", body = weather_api::ApiError)))]
+pub async fn complete(
+    state: State<AppState>,
+    params: Query<Params>,
+) -> Result<impl IntoResponse, ApiError> {
+    compact(state, params).await
+}
+
 #[utoipa::path(get, path = "/weatherapi/locationforecast/2.0/compact", tag = "met-norway", params(Params),
     responses((status = 200, description = "MET Norway locationforecast GeoJSON Feature", body = serde_json::Value), (status = 400, description = "Bad parameter", body = weather_api::ApiError), (status = 503, description = "No forecast loaded yet", body = weather_api::ApiError)))]
 pub async fn compact(

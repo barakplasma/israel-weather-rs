@@ -13,6 +13,8 @@ use utoipa::OpenApi;
     paths(
         super::openmeteo::forecast,
         super::metno::compact,
+        super::metno::complete,
+        super::healthz,
         super::api::search,
         super::api::extras,
         super::api::status,
@@ -40,28 +42,32 @@ pub async fn openapi() -> Json<utoipa::openapi::OpenApi> {
 mod tests {
     use crate::server::test_support::*;
 
+    /// Every `.route(...)` path in the router, read from its source so a new route can't be
+    /// added without documenting it. `/openapi.json` describes itself; `/mcp` is MCP, which
+    /// lists its own tools.
+    fn router_paths() -> Vec<String> {
+        let source = include_str!("mod.rs");
+        let start = source.find("fn router_with_mcp(").expect("router function");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("function end")];
+        body.split(".route(")
+            .skip(1)
+            .map(|call| call.split('"').nth(1).expect("route path").to_string())
+            .filter(|path| path != "/openapi.json")
+            .collect()
+    }
+
     #[tokio::test]
     async fn every_route_is_documented() {
         let (status, doc) = get_json(state_at("2026-09-30T12:00:00Z"), "/openapi.json").await;
         assert_eq!(status, axum::http::StatusCode::OK);
-        for path in [
-            "/v1/forecast",
-            "/v1/search",
-            "/api/ims",
-            "/api/status",
-            "/{language}/now_analysis/{lid}",
-            "/{language}/full_forecast_data/{lid}",
-            "/{language}/locations_info",
-            "/{language}/warnings",
-            "/{language}/warnings_metadata",
-            "/{language}/weather_codes",
-            "/{language}/wind_directions",
-            "/{language}/regions",
-            "/{language}/sea_regions",
-            "/{language}/radar_satellite",
-            "/weatherapi/locationforecast/2.0/compact",
-        ] {
-            assert!(doc["paths"][path]["get"].is_object(), "{path} missing");
+        let paths = router_paths();
+        assert!(paths.len() >= 18, "router paths not found: {paths:?}");
+        for path in &paths {
+            let item = &doc["paths"][path.as_str()];
+            assert!(
+                item["get"].is_object() || item["post"].is_object(),
+                "{path} missing from /openapi.json"
+            );
         }
         assert!(doc["components"]["schemas"]["Forecast"].is_object());
     }
