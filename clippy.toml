@@ -1,0 +1,28 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+# Effects that must come through a trait in src/services.rs, so callers can see them and tests
+# can replace them. Only src/live.rs may allow these. This is a list, not a sandbox: add the
+# entry points of any new dependency that does its own I/O.
+disallowed-methods = [
+  { path = "std::fs::read", reason = "take `&impl Fs`" },
+  { path = "std::fs::read_to_string", reason = "take `&impl Fs`" },
+  { path = "std::fs::read_dir", reason = "take `&impl Fs`" },
+  { path = "std::fs::metadata", reason = "take `&impl Fs`" },
+  { path = "std::fs::write", reason = "take `&impl Fs`" },
+  { path = "std::fs::rename", reason = "take `&impl Fs`" },
+  { path = "std::fs::create_dir_all", reason = "take `&impl Fs`" },
+  { path = "std::fs::remove_file", reason = "take `&impl Fs`" },
+  { path = "std::fs::File::open", reason = "take `&impl Fs`" },
+  { path = "std::fs::File::create", reason = "take `&impl Fs`" },
+  { path = "std::time::Instant::now", reason = "take `&impl Clock`" },
+  { path = "std::time::Instant::elapsed", reason = "take `&impl Clock`" },
+  { path = "std::time::SystemTime::now", reason = "take `&impl Clock`" },
+  { path = "std::time::SystemTime::elapsed", reason = "take `&impl Clock`" },
+  { path = "chrono::Utc::now", reason = "take the time as a parameter", allow-invalid = true }, # no clock in the wasm UI build,
+  { path = "std::env::var", reason = "take the setting as a parameter" },
+  { path = "std::env::temp_dir", reason = "take the directory as a parameter" },
+  { path = "std::process::Command::new", reason = "add a service for it" },
+  { path = "reqwest::blocking::RequestBuilder::send", reason = "take `&impl Http`" },
+]

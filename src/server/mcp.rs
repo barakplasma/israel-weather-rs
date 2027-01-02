@@ -379,7 +379,7 @@ impl WeatherMcp {
             .location
             .iter()
             .position(|l| std::ptr::eq(l, found.location))
-            .expect("location comes from this snapshot");
+            .ok_or("the location is not in the loaded forecast")?;
         let now = self.state.now();
         let hourly: Vec<Hour> = snap.hourly[index]
             .iter()
