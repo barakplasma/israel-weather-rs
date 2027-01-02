@@ -3,8 +3,6 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
@@ -15,24 +13,11 @@ use weather_api::ims_website::{
     WeatherCodesResponse, WindDirectionsResponse,
 };
 
-/// Short timeouts and no redirects: this is on the request path of the native routes.
-fn client() -> Result<reqwest::blocking::Client, crate::Error> {
-    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client.clone());
-    }
-    let built = crate::http::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    Ok(CLIENT.get_or_init(|| built).clone())
-}
+use crate::live::{LiveHost, on_demand_client};
+use crate::services::Fs;
 
 const MAX_BODY: u64 = 16 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Endpoint {
@@ -68,7 +53,12 @@ impl Endpoint {
         Duration::from_secs(match self {
             Self::Current | Self::Warnings | Self::RadarSatellite => 300,
             Self::Forecast => 3600,
-            _ => 86400,
+            Self::Locations
+            | Self::WarningsMetadata
+            | Self::WeatherCodes
+            | Self::WindDirections
+            | Self::Regions
+            | Self::SeaRegions => 86400,
         })
     }
 
@@ -145,7 +135,13 @@ impl WebsiteStore {
             Endpoint::Current | Endpoint::Forecast | Endpoint::Warnings => {
                 self.ttl_override.unwrap_or_else(|| endpoint.ttl())
             }
-            _ => endpoint.ttl(),
+            Endpoint::Locations
+            | Endpoint::WarningsMetadata
+            | Endpoint::WeatherCodes
+            | Endpoint::WindDirections
+            | Endpoint::Regions
+            | Endpoint::SeaRegions
+            | Endpoint::RadarSatellite => endpoint.ttl(),
         }
     }
 
@@ -260,7 +256,7 @@ impl WebsiteStore {
     }
 
     fn download(url: &str, endpoint: Endpoint, lid: Option<i16>) -> Result<Value, crate::Error> {
-        let response = client()?.get(url).send()?.error_for_status()?;
+        let response = on_demand_client()?.get(url).send()?.error_for_status()?;
         let mut bytes = Vec::new();
         response.take(MAX_BODY + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_BODY {
@@ -276,22 +272,6 @@ impl WebsiteStore {
     }
 
     pub(crate) fn save(path: &Path, value: &Value) -> Result<(), crate::Error> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension(format!(
-            "{}.{}.tmp",
-            std::process::id(),
-            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-        ));
-        let result = (|| {
-            std::fs::write(&tmp, serde_json::to_vec(value)?)?;
-            std::fs::rename(&tmp, path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        result
+        Ok(LiveHost.replace(path, &serde_json::to_vec(value)?)?)
     }
 }

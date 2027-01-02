@@ -12,7 +12,8 @@ use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::{Query, State};
-use chrono::{DateTime, Duration, NaiveDate, Offset, TimeZone, Utc};
+use axum::http::StatusCode;
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Number, Value, json};
@@ -335,7 +336,7 @@ fn parse_timezone(tz: Option<&str>) -> Result<(Tz, String), ApiError> {
 }
 
 fn local_midnight(tz: Tz, date: NaiveDate) -> DateTime<Utc> {
-    let naive = date.and_hms_opt(0, 0, 0).expect("midnight is valid");
+    let naive = date.and_time(NaiveTime::MIN);
     tz.from_local_datetime(&naive)
         .earliest()
         .map(|t| t.with_timezone(&Utc))
@@ -494,7 +495,12 @@ pub async fn forecast(
         {
             enrich_current(point, &analysis);
         }
-        let hour = DateTime::from_timestamp(hour_start, 0).expect("valid timestamp");
+        let hour = DateTime::from_timestamp(hour_start, 0).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the current time is out of range",
+            )
+        })?;
         let value = |v: HourlyVar| {
             point
                 .as_ref()
@@ -624,7 +630,9 @@ pub async fn forecast(
 fn num(v: Value) -> Option<Number> {
     match v {
         Value::Number(n) => Some(n),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::String(_) | Value::Array(_) | Value::Object(_) => {
+            None
+        }
     }
 }
 

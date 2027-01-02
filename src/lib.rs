@@ -26,9 +26,11 @@ mod http;
 pub mod ims_json;
 pub mod ims_structs;
 pub mod ims_website;
+mod live;
 pub mod observations;
 #[cfg(feature = "server")]
 pub mod server;
+mod services;
 
 static DEFAULT_WEATHER_URL: &str =
     "https://ims.gov.il/sites/default/files/ims_data/xml_files/isr_cities_1week_6hr_forecast.xml";
@@ -481,14 +483,12 @@ mod tests {
     fn find_location_not_found_lists_available() {
         let forecasts = fixture();
         let err = find_location("Atlantis", &forecasts).unwrap_err();
-        match &err {
-            Error::LocationNotFound { query, available } => {
-                assert_eq!(query, "Atlantis");
-                assert!(available.iter().any(|l| l == "Jerusalem"));
-                assert_eq!(available.len(), forecasts.location.len());
-            }
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Error::LocationNotFound { query, available } = &err else {
+            panic!("unexpected error {err:?}");
+        };
+        assert_eq!(query, "Atlantis");
+        assert!(available.iter().any(|l| l == "Jerusalem"));
+        assert_eq!(available.len(), forecasts.location.len());
         assert!(err.to_string().contains("Jerusalem"));
     }
 

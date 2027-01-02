@@ -352,7 +352,12 @@ pub fn resolve<'a>(snap: &'a Snapshot, query: LocationQuery) -> Result<Resolved<
         .location
         .iter()
         .position(|l| std::ptr::eq(l, location))
-        .expect("location comes from this snapshot");
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the location is not in the loaded forecast",
+            )
+        })?;
     Ok(Resolved {
         location,
         hourly: &snap.hourly[index],

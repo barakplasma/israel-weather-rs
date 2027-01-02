@@ -298,6 +298,10 @@ pre{background:#f4f6fb;padding:.75rem;overflow:auto}code{font-size:.92em}table{b
 td,th{border:1px solid #dde;padding:.25rem .5rem}img{max-width:100%}a{color:#1a5fb4}\
 @media(prefers-color-scheme:dark){body{background:#0d1320;color:#dde3ee}pre{background:#18203a}a{color:#8cb4ff}}";
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "every other Markdown event passes through unchanged"
+)]
 /// A page as a standalone HTML document. `extra_nav` adds (label, relative URL) links.
 pub fn page_html(page: &Page, pages: &[Page], extra_nav: &[(&str, &str)]) -> String {
     let from = page.source.unwrap_or("docs/page.md");

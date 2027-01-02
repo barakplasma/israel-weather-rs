@@ -40,7 +40,7 @@ fn num(v: Option<&Value>) -> Option<f32> {
     match v? {
         Value::Number(n) => n.as_f64().map(|f| f as f32),
         Value::String(s) => s.trim().parse().ok(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
@@ -48,7 +48,9 @@ fn text(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
         Value::Number(n) => Some(n.to_string()),
-        _ => None,
+        Value::String(_) | Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            None
+        }
     }
 }
 
@@ -335,7 +337,7 @@ fn collect_alerts<'a>(v: &'a Value, out: &mut Vec<&'a Map<String, Value>>) {
             }
         }
         Value::Array(a) => a.iter().for_each(|c| collect_alerts(c, out)),
-        _ => {}
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 

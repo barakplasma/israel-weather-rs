@@ -1,4 +1,9 @@
 //! Build metadata for `/api/status`, and (with the `server` feature) the embedded web UI.
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a build script reports failure by panicking"
+)]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

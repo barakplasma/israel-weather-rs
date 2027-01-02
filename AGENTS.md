@@ -14,6 +14,10 @@ Prefer extending the existing Rust implementation over a Python runtime dependen
 
 Relevant code: `src/ims_json.rs`, `src/lib.rs`, `src/hourly.rs`, `src/server/mod.rs`, `src/server/api.rs`, `crates/weather-api/src/ims.rs`, `tests/fixtures/`. Prefer offline tests; make live probes opt-in. Python bindings should work with the server feature disabled and share the same Rust data/cache layer.
 
+## Effects and lints
+
+Files, the clock and HTTP are traits in `src/services.rs`; `src/live.rs` has the real ones. `src/observations.rs` is the model: its logic takes the services it needs, and its tests pass an in-memory host. When you convert another module, start it with `#![deny(clippy::as_conversions, clippy::disallowed_methods)]`, and add any new I/O entry points to `clippy.toml`. Do not add `#[allow]` outside `src/live.rs`; use `#[expect(.., reason = "..")]`.
+
 ## Build infrastructure
 
 Use GitHub Actions alone for repository CI and releases. Do not run BoxD alongside GitHub-hosted runners: paying for both defeats the cost-saving goal. BoxD may be considered for standalone disposable work or a complete replacement of CI compute, not as a second CI backend.

@@ -26,6 +26,16 @@ bin-dir = "{ bin }{ binary-ext }"
 
 [lints.rust]
 unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+wildcard_enum_match_arm = "deny"
+# Enforced module by module: a module that gets its effects from `src/services.rs` starts with
+# `#![deny(clippy::as_conversions, clippy::disallowed_methods)]`. See clippy.toml.
+disallowed_methods = "allow"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -80,8 +90,12 @@ server = ["weather-api/openapi", "dep:utoipa", "dep:rmcp", "dep:schemars", "dep:
 flate2 = "1.1.10"
 
 [dev-dependencies]
+proptest = "1"
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+
+[profile.release]
+overflow-checks = true
 
 # The web UI is downloaded by every visitor: optimize it for size.
 [profile.release.package.weather-web]
